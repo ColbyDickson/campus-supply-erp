@@ -4,13 +4,15 @@ import { money, escapeHtml as e, utcDay, monthStart, validateConnection, cartTot
 import './style.css';
 import { salesOrdersModule } from './sales-orders.js';
 import { supplierPlanningModule } from './supplier-planning.js';
+import { customerPortalModule } from './customer-portal.js';
 
 const root = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const S = {
   client: null, session: null, nav: 'dashboard', products: [], locations: [], stock: [], customers: [],
   sales: [], movements: [], suppliers: [], purchases: [], purchaseError: '', settings: {}, cart: [], discount: 0, location: '', query: '', posQuery: '',
-  from: monthStart(), to: utcDay(), report: {}, summary: {}, pending: null, busy: false, refreshing: false,
+  from: monthStart(), to: utcDay(), report: {}, summary: {}, supplierReport: [], replenishment: [], reportPeriod: 'day',
+  pending: null, busy: false, refreshing: false, role: '', customerAuthMode: 'login', authContext: 'staff',
 };
 let timer, channel, noticeTimer;
 const icons = {
@@ -29,6 +31,7 @@ const stockAt = (id, loc = S.location) => S.stock.find(x => x.product_id === id 
 const formatTime = value => new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const salesOrders = salesOrdersModule({ S, modal, button, options, locationName, load, render, notify });
 const supplierPlanning = supplierPlanningModule({ S, modal, button, options, locationName, load, render, notify });
+const customerPortal = customerPortalModule({ S, button, notify, render: renderCustomer });
 const pendingKey = () => `campus-pending-sale:${S.session.user.id}`;
 function notify(message, error = false) {
   const n = document.querySelector('#notice');
@@ -50,14 +53,23 @@ function connectionScreen() {
     <button class="primary wide">Save connection</button></form><div class="setup-note"><strong>One shared database</strong><p>Each teammate connects to the same project and signs in with their own staff account. These public connection settings are saved in this browser.</p></div></div>`);
 }
 function loginScreen() {
+  S.authContext='staff';
   authFrame(`<div class="form-card"><p class="eyebrow">WELCOME TO CAMPUS SUPPLY</p><h2>Good to see you.</h2><p>Sign in with your enrolled teammate account.</p><form id="login-form">
     <label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-    <button class="primary wide">Sign in</button></form><p class="hint">First time? Your project owner must create your account and enroll your user ID using the SQL setup guide.</p>${button('Change database connection','disconnect','text-button')}</div>`);
+    <button class="primary wide">Sign in</button></form><p class="hint">First time? Your project owner must create your account and enroll your user ID using the SQL setup guide.</p>${button('Customer? Sign in or create an account','customer-access','text-button')}<br>${button('Change database connection','disconnect','text-button')}</div>`);
+}
+function customerAccessScreen(mode=S.customerAuthMode) {
+  S.customerAuthMode=mode;S.authContext='customer';
+  const signup=mode==='signup';
+  authFrame(`<div class="form-card"><p class="eyebrow">CUSTOMER PICKUP PORTAL</p><h2>${signup?'Create your account':'Welcome back.'}</h2><p>${signup?'Use your email to see item availability and request campus pickup.':'Sign in to see items, pickup locations, and your orders.'}</p>
+    ${signup?`<form id="customer-signup-form"><label>Your name<input name="name" autocomplete="name" minlength="2" maxlength="150" required></label><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary wide">Create customer account</button><p class="hint">If the app asks you to verify your email, check your inbox, then come back here and sign in.</p></form>`:
+    `<form id="customer-login-form"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary wide">Sign in</button></form>`}
+    ${button(signup?'Already have an account? Sign in':'New customer? Create an account',signup?'customer-login':'customer-signup','text-button')}<br>${button('Back to staff sign in','staff-login','text-button')}</div>`);
 }
 async function connect(config) {
   S.client = createClient(config.url, config.key);
   S.client.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') { S.session = null; stopSync(); salesOrders.reset(); supplierPlanning.reset(); modal.close(); loginScreen(); }
+    if (event === 'SIGNED_OUT') { const wasCustomer=S.role==='customer';S.session=null;S.role='';stopSync();salesOrders.reset();supplierPlanning.reset();modal.close();if(wasCustomer)customerAccessScreen('login');else loginScreen(); }
     if (event === 'TOKEN_REFRESHED') S.session = session;
   });
   const { data, error } = await S.client.auth.getSession();
@@ -70,12 +82,30 @@ function stopSync() {
 }
 async function startSession(session) {
   S.session = session;
-  S.nav='dashboard';S.cart=[];S.discount=0;S.customer='';S.pending=null;salesOrders.reset(); supplierPlanning.reset();
+  S.nav='dashboard';S.cart=[];S.discount=0;S.customer='';S.pending=null;S.role='';salesOrders.reset(); supplierPlanning.reset();
   root.innerHTML = '<main class="loading"><span class="spinner"></span><p>Opening your workspace…</p></main>';
   try {
     const { data, error } = await S.client.rpc('is_staff');
     if (error) throw new Error(`Database setup is incomplete or unavailable. ${error.message}`);
-    if (!data) throw new Error('This account is not enrolled as a teammate. Ask the project owner to run the team enrollment SQL with your user ID.');
+    if (!data) {
+      const { data:isCustomer,error:customerError }=await S.client.rpc('is_customer');
+      if(customerError)throw new Error(`Customer portal setup is unavailable. Ask the project owner to apply migration 008. ${customerError.message}`);
+      if(!isCustomer){
+        const savedName=localStorage.getItem(`campus-customer-name:${session.user.email}`);
+        if(savedName){
+          const {error:registerError}=await S.client.rpc('register_customer',{p_name:savedName});
+          if(registerError)throw registerError;
+          localStorage.removeItem(`campus-customer-name:${session.user.email}`);
+          return await startSession(session);
+        }
+        throw new Error('This login is not set up as staff or customer. Ask the project owner for help.');
+      }
+      S.role='customer';
+      await customerPortal.load();renderCustomer();stopSync();
+      timer=setInterval(async()=>{const form=document.querySelector('#customer-order-form');if(S.role==='customer'&&!S.refreshing&&!form?.dataset.dirty&&!document.activeElement.closest('#customer-order-form')){S.refreshing=true;try{await customerPortal.load();renderCustomer();}catch{}finally{S.refreshing=false;}}},10000);
+      return;
+    }
+    S.role='staff';
     const stored = localStorage.getItem(pendingKey());
     S.pending = stored ? JSON.parse(stored) : null;
     if (S.pending) { S.cart = S.pending.items; S.discount = S.pending.discount; S.location = S.pending.location; S.nav = 'checkout'; }
@@ -83,7 +113,7 @@ async function startSession(session) {
     channel = S.client.channel('shared-stock').on('postgres_changes', { event: '*', schema: 'public', table: 'stock' }, () => refresh()).subscribe();
     timer = setInterval(() => refresh(), 10000);
   } catch (error) {
-    await S.client.auth.signOut(); loginScreen(); showError(error);
+    const context=S.authContext;await S.client.auth.signOut();if(context==='customer')customerAccessScreen('login');else loginScreen();showError(error);
   }
 }
 async function load() {
@@ -98,9 +128,10 @@ async function load() {
     ['report',S.client.rpc('financial_report',{ p_from:S.from,p_to:S.to })],
     ['summary',S.client.rpc('sales_summary',{ p_from:S.from,p_to:S.to })],
     ['replenishment',S.client.rpc('replenishment_plan')],
+    ['supplierReport',S.client.rpc('supplier_scorecards')],
   ];
   const results = await Promise.all(tasks.map(async ([key,task]) => {
-    const { data,error }=await task; if (error&&key!=='replenishment') throw error; return [key,data||[]];
+    const { data,error }=await task; if (error&&!['replenishment','supplierReport'].includes(key)) throw error; return [key,data||[]];
   }));
   for(const [key,data] of results) S[key] = data;
   S.products=S.products.map(p=>({...p,reorder_point:S.replenishment.find(r=>r.id===p.id)?.reorder_point??p.reorder_point}));
@@ -111,9 +142,10 @@ async function refresh(force = false) {
   if (!S.session || S.refreshing || S.busy) return;
   if (!force && (modal.open || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))) return;
   S.refreshing = true;
-  try { await load(); if(['purchasing','mrp'].includes(S.nav))await supplierPlanning.refresh(); if(S.nav==='orders')await salesOrders.refresh(); render(); } catch(error) { showError(new Error(`Refresh failed. ${error.message}`)); }
+  try { if(S.role==='customer'){await customerPortal.load();renderCustomer();return;} await load(); if(['purchasing','mrp'].includes(S.nav))await supplierPlanning.refresh(); if(S.nav==='orders')await salesOrders.refresh(); render(); } catch(error) { showError(new Error(`Refresh failed. ${error.message}`)); }
   finally { S.refreshing=false; }
 }
+function renderCustomer(){ if(S.role==='customer'&&S.session)root.innerHTML=customerPortal.view(); }
 function render() {
   const titles = { dashboard:['Business overview','Your operations, in one place.'],inventory:['Inventory','Know what’s on hand. Keep it moving.'],checkout:['Point of sale','A smooth checkout. Connected to your stock.'],orders:['Sales orders','Record customer demand. Fulfill once. Follow the receipt.'],purchasing:['Purchasing','Suppliers, orders, payments and replenishment.'],mrp:['MRP','Plan materials from confirmed customer demand.'],reports:['Financial reports','Follow the numbers back to the business.'],guide:['Project guide','Build it. Verify it. Explain it.'] };
   root.innerHTML = `<div class="app-shell"><aside class="sidebar"><div class="brand">${icon('inventory')}<span>campus<span class="brand-light">supply.</span></span></div>
@@ -129,6 +161,21 @@ function chart() {
   const days=S.summary.daily_sales || [], max=Math.max(1,...days.map(x=>Number(x.revenue)));
   return `<div class="chart" role="img" aria-label="Net sales by day for the selected date range">${days.length?days.map(x=>`<div class="bar-wrap" title="${e(x.day)}: ${money(x.revenue)}"><div class="bar" style="height:${Math.max(2,Number(x.revenue)/max*100)}%"></div></div>`).join(''):'<p class="empty">No sales in this range. Complete a checkout to get started.</p>'}</div><div class="chart-labels"><span>${e(S.from)}</span><span>Daily net sales · ${S.summary.receipt_count || 0} receipts</span><span>${e(S.to)}</span></div>`;
 }
+function weeklySales() {
+  const weeks=new Map();
+  for(const row of S.summary.daily_sales||[]){
+    const day=new Date(`${row.day}T00:00:00Z`),offset=(day.getUTCDay()+6)%7;
+    day.setUTCDate(day.getUTCDate()-offset);
+    const start=day.toISOString().slice(0,10);
+    weeks.set(start,(weeks.get(start)||0)+Number(row.revenue));
+  }
+  return [...weeks.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([week,revenue])=>({day:week,revenue}));
+}
+function reportTrend() {
+  const rows=S.reportPeriod==='week'?weeklySales():(S.summary.daily_sales||[]);
+  const max=Math.max(1,...rows.map(x=>Number(x.revenue)));
+  return `<div class="chart" role="img" aria-label="${S.reportPeriod==='week'?'Weekly':'Daily'} net sales for the selected date range">${rows.length?rows.map(x=>`<div class="bar-wrap" title="${S.reportPeriod==='week'?'Week of ':''}${e(x.day)}: ${money(x.revenue)}"><div class="bar" style="height:${Math.max(2,Number(x.revenue)/max*100)}%"></div></div>`).join(''):'<p class="empty">No sales in this range.</p>'}</div><div class="chart-labels"><span>${e(rows[0]?.day||S.from)}</span><span>${S.reportPeriod==='week'?'Weekly':'Daily'} net sales</span><span>${e(rows.at(-1)?.day||S.to)}</span></div>`;
+}
 function dashboard() {
   const low = S.products.filter(p=>S.stock.filter(s=>s.product_id===p.id).reduce((n,s)=>n+s.quantity,0)<=p.reorder_point);
   return `<div class="range-note">Reporting period: ${e(S.from)} — ${e(S.to)} ${button('Change dates','nav:reports','text-button')}</div>
@@ -136,7 +183,7 @@ function dashboard() {
     <div class="dashboard-grid"><section class="panel"><div class="panel-heading"><div><h2>Sales at a glance</h2><p>Actual receipts, grouped by day.</p></div><span class="badge">${e(S.from.slice(0,7))}</span></div>${chart()}</section>
     <section class="panel"><div class="panel-heading"><div><h2>Across your locations</h2><p>Current inventory value</p></div></div><div class="locations-list">${S.locations.map((l,i)=>{const rows=S.stock.filter(s=>s.location_id===l.id);return `<div class="location-card"><span class="location-number">0${i+1}</span><div><strong>${e(l.name)}</strong><small>${rows.reduce((n,s)=>n+s.quantity,0)} units on hand</small></div><strong>${money(rows.reduce((n,s)=>n+s.quantity*Number(s.average_cost),0))}</strong></div>`;}).join('')}</div>${button('Manage inventory →','nav:inventory','text-button')}</section></div>
     <section class="panel"><div class="panel-heading"><div><h2>Recent sales</h2><p>Every checkout connects inventory and financial reporting.</p></div>${button('Open checkout →','nav:checkout','text-button')}</div>${salesTable()}</section>
-    <div class="foundation-note"><span>IN PROGRESS</span><p>This is the working foundation. Production, returns and customer ordering remain to be built. Purchasing and MRP need live acceptance checks.</p>${button('View project checklist →','nav:guide','text-button')}</div>`;
+    <div class="foundation-note"><span>IN PROGRESS</span><p>This is the working foundation. Production and returns remain to be built. Purchasing, MRP, reports and customer ordering need live acceptance checks.</p>${button('View project checklist →','nav:guide','text-button')}</div>`;
 }
 function salesTable() {
   return `<div class="table-wrap"><table><thead><tr><th>RECEIPT</th><th>DATE</th><th>LOCATION</th><th>NET SALES</th><th>TOTAL WITH TAX</th><th></th></tr></thead><tbody>${S.sales.map(s=>`<tr><td><span class="mono">${e(s.id.slice(0,8).toUpperCase())}</span></td><td>${formatTime(s.created_at)}</td><td>${e(locationName(s.location_id))}</td><td>${money(Number(s.subtotal)-Number(s.discount))}</td><td><strong>${money(s.total)}</strong></td><td>${button('Receipt',`receipt:${s.id}`,'small-button')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No sales yet.</td></tr>'}</tbody></table></div>`;
@@ -158,14 +205,23 @@ function checkoutView() {
     <button class="primary wide" ${S.cart.length&&!S.busy?'':'disabled'}>${S.pending?'Retry / confirm checkout':'Complete sale'}</button><p class="hint center">Class simulation · no card payment processing.<br>The database calculates the final receipt.</p></form></section></div>`;
 }
 function reports() {
+  const low=(S.replenishment||[]).filter(x=>Number(x.suggested_quantity)>0||Number(x.on_hand)<=Number(x.reorder_point)).sort((a,b)=>String(a.order_by||'').localeCompare(String(b.order_by||'')));
+  const locationRows=S.locations.map(location=>{
+    const rows=S.stock.filter(row=>row.location_id===location.id);
+    return {name:location.name,units:rows.reduce((n,row)=>n+Number(row.quantity),0),value:rows.reduce((n,row)=>n+Number(row.quantity)*Number(row.average_cost),0),items:rows.filter(row=>Number(row.quantity)>0).length};
+  });
   return `<form id="report-form" class="date-filter"><label>From (UTC)<input name="from" type="date" value="${e(S.from)}" required></label><label>Through (UTC)<input name="to" type="date" value="${e(S.to)}" required></label><button class="primary">Apply dates</button></form>
     <section class="metrics">${metric('NET SALES',money(S.report.net_sales),'Excludes sales tax','highlight')}${metric('GROSS PROFIT',money(S.report.gross_profit),'Revenue less cost of goods sold')}${metric('INVENTORY TURNOVER',S.report.turnover===null?'—':`${Number(S.report.turnover).toFixed(3)}×`,'Selected period; not annualized')}${metric('CURRENT INVENTORY',money(S.report.current_inventory),'Current value, independent of report dates')}</section>
+    <section class="panel"><div class="panel-heading"><div><h2>Sales by day or week</h2><p>Net sales, with tax left out.</p></div><div class="planning-tabs">${button('By day','report-period:day',S.reportPeriod==='day'?'primary':'secondary')}${button('By week','report-period:week',S.reportPeriod==='week'?'primary':'secondary')}</div></div>${reportTrend()}</section>
     <div class="dashboard-grid"><section class="panel"><div class="panel-heading"><div><h2>Profit & loss</h2><p>${e(S.from)} — ${e(S.to)} · USD</p></div></div><div class="pnl">${[['Net sales',S.report.net_sales],['Cost of goods sold',-Number(S.report.cogs)],['Gross profit',S.report.gross_profit],['Inventory adjustment expense',-Number(S.report.inventory_adjustment_expense)],['Modeled operating profit',S.report.operating_profit]].map(([label,value],i)=>`<div class="${i===2||i===4?'pnl-total':''}"><span>${label}</span><strong>${money(value)}</strong></div>`).join('')}</div><p class="hint">This foundation records sales, product costs, and inventory adjustments. Rent, payroll, supplier payments, returns, and other expenses are not implemented.</p></section>
     <section class="panel"><div class="panel-heading"><div><h2>What’s selling</h2><p>Units sold · product sales before discounts and tax</p></div></div><div class="top-items">${(S.summary.top_items||[]).map((p,i)=>`<div><span class="rank">${i+1}</span><div><strong>${e(p.name)}</strong><small>${p.units} units</small></div><strong>${money(p.sales)}</strong></div>`).join('') || '<p class="empty">No sales in this range.</p>'}</div></section></div>
-    <section class="panel"><div class="panel-heading"><div><h2>How the calculations connect</h2><p>These results are computed in the database.</p></div></div><div class="formula-grid"><div><strong>Net sales</strong><p>Stored sale subtotals − discounts. Tax is excluded.</p></div><div><strong>Inventory valuation</strong><p>Quantity on hand × weighted average unit cost, summed across locations.</p></div><div><strong>Inventory turnover</strong><p>Period COGS ÷ average of opening and closing inventory values, reconstructed from movement history.</p><small>Opening ${money(S.report.opening_inventory)} · Closing ${money(S.report.closing_inventory)}</small></div></div></section>`;
+    <div class="dashboard-grid"><section class="panel"><div class="panel-heading"><div><h2>Inventory by location</h2><p>Current quantity and value at average cost.</p></div></div><div class="table-wrap"><table><thead><tr><th>LOCATION</th><th>ITEMS IN STOCK</th><th>UNITS</th><th>INVENTORY VALUE</th></tr></thead><tbody>${locationRows.map(row=>`<tr><td><strong>${e(row.name)}</strong></td><td>${row.items}</td><td>${row.units.toLocaleString('en-US')}</td><td>${money(row.value)}</td></tr>`).join('')}</tbody></table></div></section>
+    <section class="panel"><div class="panel-heading"><div><h2>Items to review for ordering</h2><p>Suggested quantity and latest order-by date.</p></div>${button('Open purchasing →','nav:purchasing','text-button')}</div><div class="table-wrap"><table><thead><tr><th>ITEM</th><th>ON HAND</th><th>SUGGESTED ORDER</th><th>ORDER BY</th></tr></thead><tbody>${low.slice(0,8).map(row=>`<tr><td><strong>${e(row.name)}</strong><small>${e(row.sku)}</small></td><td>${Number(row.on_hand).toLocaleString('en-US')}</td><td>${Number(row.suggested_quantity).toLocaleString('en-US')}</td><td>${e(row.order_by||'Review')}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">No items currently need an order review.</td></tr>'}</tbody></table></div><p class="hint">These are suggestions. A manager reviews them before placing an order.</p></section></div>
+    <section class="panel"><div class="panel-heading"><div><h2>Supplier performance</h2><p>Actual delivery compared with the quoted lead time, plus on-time and fill rate.</p></div>${button('Open supplier scorecards →','nav:purchasing','text-button')}</div><div class="table-wrap"><table><thead><tr><th>SUPPLIER</th><th>RATING</th><th>ON TIME</th><th>ACTUAL / QUOTED LEAD</th><th>FILL RATE</th></tr></thead><tbody>${(S.supplierReport||[]).map(row=>`<tr><td><strong>${e(row.name)}</strong></td><td><span class="badge ${['Watch','Replace'].includes(row.rating)?'warning':''}">${e(row.rating)}</span></td><td>${row.on_time_rate==null?'—':`${(Number(row.on_time_rate)*100).toFixed(1)}%`}</td><td>${row.actual_days==null?'—':`${Number(row.actual_days).toFixed(1)} / ${Number(row.quoted_days).toFixed(1)} days`}</td><td>${row.fill_rate==null?'—':`${(Number(row.fill_rate)*100).toFixed(1)}%`}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Supplier scorecards are not available yet. Your project owner may need to apply the purchasing setup.</td></tr>'}</tbody></table></div></section>
+    <section class="panel"><div class="panel-heading"><div><h2>How the calculations connect</h2><p>These results are computed from the records in the database.</p></div></div><div class="formula-grid"><div><strong>Net sales</strong><p>Stored sale subtotals − discounts. Tax is excluded.</p></div><div><strong>Inventory value</strong><p>Quantity on hand × weighted average unit cost, added across locations.</p></div><div><strong>Inventory turnover</strong><p>Period COGS ÷ average of opening and closing inventory values, reconstructed from movement history.</p><small>Opening ${money(S.report.opening_inventory)} · Closing ${money(S.report.closing_inventory)}</small></div></div></section>`;
 }
 function guide() {
-  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Partly ready','Three locations, quantities, transfers and reason-coded adjustments. Backorders and availability dates remain.'],['3','Barcodes','Hardware check needed','Code 128 labels and keyboard/USB scan-to-add and scan-to-adjust. Verify printed labels with your actual scanner.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','To build','Original-sale links, refund limits, quality dispositions, revenue and cost reversals.'],['6','Production','To build','BOMs are seeded; issue/build/scrap, cost rollup, timestamps and metrics remain.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Production must connect its firm-supply adapter.'],['9','Financial reporting','Partly ready','P&L for implemented events, weighted inventory valuation, and period inventory turnover. Extend for later modules.'],['10','Manager reporting','Partly ready','Daily sales, top items, location inventory, computed supplier performance, reorder/EOQ and dated MRP recommendations. Production reports remain.'],['11','Customer portal','To build','Customer login and pickup ordering with separate restricted access.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
+  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Partly ready','Three locations, quantities, transfers and reason-coded adjustments. Backorders and availability dates remain.'],['3','Barcodes','Hardware check needed','Code 128 labels and keyboard/USB scan-to-add and scan-to-adjust. Verify printed labels with your actual scanner.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','To build','Original-sale links, refund limits, quality dispositions, revenue and cost reversals.'],['6','Production','To build','BOMs are seeded; issue/build/scrap, cost rollup, timestamps and metrics remain.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Production must connect its firm-supply adapter.'],['9','Financial reporting','Partly ready','P&L for implemented events, weighted inventory valuation, and period inventory turnover. Extend for later modules.'],['10','Manager reporting','Implemented · verify live','Daily/weekly sales, top items, low-stock order suggestions and dates, inventory by location, and supplier performance. Production reports remain.'],['11','Customer portal','Implemented in code · migration 008','Customer sign-in, location availability, pickup-order requests, and customer-only order history. Verify email sign-up and permissions in the shared Supabase project.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
   return `<section class="panel guide-intro"><p class="eyebrow">TEAM IMPLEMENTATION</p><h2>A working foundation, with a clear path forward.</h2><p>This starter is not the finished assignment. Before the live demo, complete and verify all twelve capabilities. Every teammate should be able to explain how a sale, a build, and a purchase affect the rest of the system.</p></section><section class="panel"><div class="panel-heading"><h2>Assignment checklist</h2></div><div class="table-wrap"><table><thead><tr><th>#</th><th>CAPABILITY</th><th>STATUS</th><th>DETAILS</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td><strong>${r[1]}</strong></td><td><span class="badge ${r[2]==='To build'?'warning':''}">${r[2]}</span></td><td>${r[3]}</td></tr>`).join('')}</tbody></table></div></section>
     <section class="panel"><div class="panel-heading"><h2>Tools & architecture</h2></div><div class="formula-grid"><div><strong>Code & hosting</strong><p>JavaScript, Vite, GitHub and GitHub Pages. AI coding assistance: OpenAI Codex in ChatGPT.</p></div><div><strong>Shared data & identity</strong><p>Supabase PostgreSQL, Supabase Auth, row-level security and transactional database functions.</p></div><div><strong>Checks</strong><p>Node’s test runner and PGlite (PostgreSQL) check seeded data, transactions, valuation and access rules. Real Supabase and physical barcode checks are still required.</p></div></div></section>`;
 }
@@ -229,6 +285,12 @@ async function handleAction(target) {
   const [action,id,arg]=target.dataset.act.split(':');
   if(S.busy&&action!=='close')return;
   if(action==='nav'){S.nav=id;if(['purchasing','mrp'].includes(id))await supplierPlanning.refresh();if(id==='orders')await salesOrders.refresh();render();}
+  else if(action==='report-period'){S.reportPeriod=id;render();}
+  else if(action==='customer-access')customerAccessScreen('login');
+  else if(action==='customer-login')customerAccessScreen('login');
+  else if(action==='customer-signup')customerAccessScreen('signup');
+  else if(action==='staff-login')loginScreen();
+  else if(action.startsWith('cp-'))await customerPortal.action(action);
   else if(action.startsWith('so-'))await salesOrders.action(action,id);
   else if(action==='refresh')await refresh(true);
   else if(action==='logout'){ await S.client.auth.signOut(); S.cart=[];S.pending=null; }
@@ -249,11 +311,13 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('input',event=>{
   if(event.target.closest('#sales-order-form'))salesOrders.estimate(event.target.closest('form'));
+  if(event.target.closest('#customer-order-form')){const form=event.target.closest('form');form.dataset.dirty='true';customerPortal.estimate(form);}
   if(event.target.id==='inventory-search'){S.query=event.target.value;rerenderInput('inventory-search');}
   if(event.target.id==='pos-search'){S.posQuery=event.target.value;rerenderInput('pos-search');}
 });
 document.addEventListener('change',event=>{
   supplierPlanning.change(event.target);
+  if(event.target.closest('#customer-order-form'))customerPortal.estimate(event.target.closest('form'));
   if(event.target.id==='location'){S.location=event.target.value;render();}
   if(event.target.id==='customer')S.customer=event.target.value;
   if(event.target.id==='discount'){S.discount=Number(event.target.value);render();}
@@ -281,7 +345,23 @@ document.addEventListener('submit',async event=>{
     } else if(form.id==='login-form'){
       const {data:result,error}=await S.client.auth.signInWithPassword({email:String(data.get('email')).trim(),password:String(data.get('password'))});
       if(error)throw error;await startSession(result.session);
-    } else if(form.id==='sales-order-form')await salesOrders.submit(form);
+    } else if(form.id==='customer-login-form'){
+      const {data:result,error}=await S.client.auth.signInWithPassword({email:String(data.get('email')).trim(),password:String(data.get('password'))});
+      if(error)throw error;await startSession(result.session);
+    } else if(form.id==='customer-signup-form'){
+      const name=String(data.get('name')).trim(),email=String(data.get('email')).trim().toLowerCase();
+      localStorage.setItem(`campus-customer-name:${email}`,name);
+      const {data:result,error}=await S.client.auth.signUp({email,password:String(data.get('password')),options:{data:{full_name:name}}});
+      if(error){localStorage.removeItem(`campus-customer-name:${email}`);throw error;}
+      if(result.session){
+        const {error:registrationError}=await S.client.rpc('register_customer',{p_name:name});
+        if(registrationError)throw registrationError;
+        localStorage.removeItem(`campus-customer-name:${email}`);await startSession(result.session);
+      }else{
+        notify('Account created. Check your email to verify it, then sign in here.');customerAccessScreen('login');
+      }
+    } else if(form.id==='customer-order-form')await customerPortal.submit(form);
+    else if(form.id==='sales-order-form')await salesOrders.submit(form);
     else if(form.id==='sale-form')await completeSale();
     else if(form.id==='inventory-form'){
       S.busy=true;
