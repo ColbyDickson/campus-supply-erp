@@ -88,6 +88,10 @@ The starter P&L covers the events implemented so far. Purchasing now records rec
 
 See [PROJECT_PLAN.md](PROJECT_PLAN.md) for ownership and build order and [VERIFICATION.md](VERIFICATION.md) for checks to run before demonstrating.
 
+## Multi-user refresh
+
+Staff browsers subscribe to changes in stock, sales, movements, sales orders, purchase orders, and purchase receipts. The interface shows whether live updates are connected; a 10-second refresh keeps checking if Realtime is unavailable. Apply `supabase/009_shared_workspace_realtime.sql` after migration 008 to add the extra order and purchasing tables to the Realtime publication. This affects only database publication settings and never touches the shared database until the project owner applies the reviewed SQL.
+
 ## Editing the code later
 
 Install a current Node.js LTS release (22.12+ or 24), then clone this repository:
@@ -150,7 +154,7 @@ After review/merge, the project coordinator must run **only `supabase/005_sales_
 
 The customer portal is a separate sign-in path on the same site. A customer can create an account, see item prices and available quantities by pickup location, request an order, and see only their own orders. Customers do not receive staff access and cannot see supplier details, inventory costs, or financial reports. Orders are requests: stock is checked when the order is placed and again when staff fulfills it, but stock is not reserved and payment is not collected.
 
-After review/merge, the project coordinator should apply `supabase/008_customer_portal.sql` once, after migrations 001–007. It creates the customer-to-login link and restricted database functions. It does not reset or seed existing data. Do not rerun earlier schema or sample-data files. On a completely new project, finish the initial setup and apply migrations in order before 008. Customer sign-up requires a verified email; the first verified sign-in creates or links that email to a customer record.
+After review/merge, the project coordinator should apply `supabase/008_customer_portal.sql` once, after migrations 001–007. It creates the customer-to-login link and restricted database functions. It does not reset or seed existing data. Do not rerun earlier schema or sample-data files. On a completely new project, finish the initial setup and apply migrations in order through 008. Customer sign-up requires a verified email; the first verified sign-in creates or links that email to a customer record. Apply `supabase/009_shared_workspace_realtime.sql` after 008 to enable additional live updates for staff orders and purchasing. The browser still checks every 10 seconds if Realtime is unavailable.
 
 The Reports page includes daily or weekly sales, top-selling items, current inventory by location, items with suggested purchase quantities and order-by dates, and supplier scorecards comparing actual and quoted lead time alongside on-time and fill rates. These figures use the existing sales, stock, purchasing, and supplier history. Reports that depend on later production and returns records can expand when those modules are built.
 
@@ -163,3 +167,4 @@ The Reports page includes daily or weekly sales, top-selling items, current inve
 - Writes go through staff RPCs `create_sales_order(p_id,p_customer,p_location,p_required_date,p_items,p_discount)` and `transition_sales_order(p_order,p_status)`; direct browser table writes are denied. Existing POS checkout is unchanged. Do not check out an order a second time at POS: use **Fulfill order**.
 
 Most new UI logic is isolated in `src/sales-orders.js`; `src/app.js` has only module wiring, navigation, refresh and login-state cleanup. Coordinate edits to that shared file. See VERIFICATION for automated evidence and required live checks.
+

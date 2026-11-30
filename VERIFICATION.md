@@ -24,6 +24,12 @@ Use a fresh test Supabase project first. These operations change that project's 
 - Print a receipt and inspect item names, quantities, prices, discount and tax. Test mobile and desktop navigation, sign-out, dialogs, keyboard focus and printing in the browsers you will actually use.
 - Reports use UTC dates; individual timestamps use local display time. Near midnight, select the correct UTC report date. Check that the chart, P&L and product totals derive from all matching stored rows, including histories longer than Supabase's default 1000-row REST limit (aggregation runs in SQL).
 
+## Multi-user access acceptance checks (migration 009)
+
+After review, apply migration 009 after 008 in a test Supabase project first. It adds the staff order and purchasing tables to the existing `supabase_realtime` publication when that publication exists; it does not alter business rows. Keep two enrolled staff sessions open in separate browsers. Place/fulfill an order or record a PO receipt in one session and confirm the other session refreshes inventory, reports, orders, and purchasing after the live event. If Realtime is disabled or disconnected, confirm the UI says it is checking every 10 seconds and the fallback catches up. Confirm sign-out removes the subscription. Test staff and customer logins separately; customers must not gain staff table access. PGlite and mocked UI checks cannot establish production Realtime delivery, RLS behavior in the team's project, or real two-browser contention.
+
+Financial reporting (#9) currently reflects the implemented sales, COGS, inventory adjustment, and valuation records. Returns and production are dependencies: add their linked transaction snapshots to P&L, COGS, inventory valuation, and turnover only when those modules are implemented. Do not count supplier bill payments as another expense.
+
 ## Before the final class demo
 
 Complete the pending modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
@@ -61,3 +67,4 @@ After review, use a separate test Supabase project for these manual checks befor
 Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production-owner view contract. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
 
 Migration 006's empty firm-build supply adapter truthfully reports zero scheduled production output until the production owner connects issued work orders. MRP's suggested Make rows do not execute builds. All five seeded BOMs are single-level; optional nested BOMs are rejected explicitly.
+
