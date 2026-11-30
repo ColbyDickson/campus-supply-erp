@@ -74,14 +74,15 @@ Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scann
 - On-hand inventory by item and location; transfers with weighted average costing; cycle-count and damage adjustments with explanations.
 - Transactional multi-line checkout, repeated-scan aggregation, database-controlled prices, stored tax rate, discounts, revenue, product costs, and receipts. Negative stock is rejected. A checkout retried with the same request ID records only one sale.
 - Code 128 labels, keyboard/USB scan-to-add, and scan-to-adjust.
-- Daily sales, recent receipts, top products, low-stock flags, location valuation, modeled P&L, and period inventory turnover, all calculated from records.
+- Daily and weekly sales, recent receipts, top products, low-stock order suggestions with order-by dates, inventory by location, supplier performance, modeled P&L, and period inventory turnover, all calculated from records.
+- Customer sign-up/login, safe item and location availability, pickup-order requests, and customer-only order history (migration 008).
 - Realistic starting records and historical demand with weekday, item-popularity, and seasonal differences.
 - Supplier editing, PO drafting and dispatch recording, receipt bills/payments, computed supplier scorecards, lead-time reorder rules, EOQ, manual review and four-week MRP (migrations 006/007).
 - In-app tool documentation and an honest assignment checklist.
 
 ## What remains before the final demo
 
-Returns/exchanges, production operations and quality metrics, production-to-MRP firm-supply integration, customer pickup ordering, complete availability/backorder workflows, a team wow feature, and live acceptance checks remain. Five single-level kit BOMs are supplied; build execution belongs to the production module. Purchasing/MRP functionality is documented in [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md).
+Returns/exchanges, production operations and quality metrics, production-to-MRP firm-supply integration, complete availability/backorder workflows, a team wow feature, and live acceptance checks remain. Five single-level kit BOMs are supplied; build execution belongs to the production module. Purchasing/MRP functionality is documented in [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md).
 
 The starter P&L covers the events implemented so far. Purchasing now records receipt bills and payments separately; bill payment is not another P&L expense. Rent, payroll, returns and a full accounting general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
 
@@ -145,12 +146,20 @@ After review/merge, the project coordinator must run **only `supabase/005_sales_
 4. Use **View receipt**, then **Close order**. Closing changes the workflow only. **Cancel order** is allowed only before fulfillment and has no financial effect. Fulfilled orders cannot be cancelled; future returns/exchanges must link to their stored receipt.
 5. If an order creation response is lost, the saved request remains in that browser for that user; use **Retry / confirm order**. Repeating fulfillment/closing/cancellation also cannot record another sale. Do not clear browser storage or switch browsers to recreate an uncertain order: inspect the list first. The latest orders are paginated, 100 per page. The normal 10-second idle refresh/manual Refresh checks other users' changes; open dialogs defer refresh.
 
+## Customer portal and manager reports (capabilities 10 and 11)
+
+The customer portal is a separate sign-in path on the same site. A customer can create an account, see item prices and available quantities by pickup location, request an order, and see only their own orders. Customers do not receive staff access and cannot see supplier details, inventory costs, or financial reports. Orders are requests: stock is checked when the order is placed and again when staff fulfills it, but stock is not reserved and payment is not collected.
+
+After review/merge, the project coordinator should apply `supabase/008_customer_portal.sql` once, after migrations 001–007. It creates the customer-to-login link and restricted database functions. It does not reset or seed existing data. Do not rerun earlier schema or sample-data files. On a completely new project, finish the initial setup and apply migrations in order before 008. Customer sign-up requires a verified email; the first verified sign-in creates or links that email to a customer record.
+
+The Reports page includes daily or weekly sales, top-selling items, current inventory by location, items with suggested purchase quantities and order-by dates, and supplier scorecards comparing actual and quoted lead time alongside on-time and fill rates. These figures use the existing sales, stock, purchasing, and supplier history. Reports that depend on later production and returns records can expand when those modules are built.
+
 ### Interface for other feature owners
 
 - Staff-only `sales_orders` headers contain `customer_id`, `location_id`, `required_date`, `status`, `created_at`, `created_by`, quote totals, lifecycle timestamps and nullable unique `sale_id`. `sales_order_lines` contains `sales_order_id`, `product_id`, confirmed integer `quantity`, and quote snapshots. Relationships use the existing product/customer/location tables.
 - **MRP:** read lines whose header is `Order Placed`, grouped by `location_id` and `required_date`. Quantity is confirmed outstanding demand; there is no separate reservation quantity to subtract. Exclude Fulfilled, Closed and Cancelled. Query the database with appropriate date filters and pagination, not the UI's current 100-row page. Migration 006 now implements BOM/stock/PO netting from that interface. See PURCHASING_MRP_GUIDE.md for the issued-build supply adapter the production owner must connect.
 - **Returns/finance:** `sales_orders.sale_id` links fulfillment to the ordinary `sales`, `sale_lines` and `movements` used by POS and existing reports. Revenue excludes tax and subtracts discount; COGS uses costs at fulfillment. Placement/cancellation/closing do not alter P&L. No duplicate order finance ledger exists.
-- **Customer portal:** this migration deliberately grants no customer access. A later reviewed migration must map Auth identities to customer records, provide safe availability and customer-owned order policies/functions. Do not enroll customers as staff or expose staff RPCs. Customer login and self-service pickup ordering remain unfinished.
+- **Customer portal:** migration 008 maps verified Auth identities to customer records. Its catalog function returns only customer-safe item, price, location, and available-quantity fields. Customers can read only their own sales orders and lines. They cannot use staff RPCs or read supplier, cost, or finance records. Do not enroll customers as staff.
 - Writes go through staff RPCs `create_sales_order(p_id,p_customer,p_location,p_required_date,p_items,p_discount)` and `transition_sales_order(p_order,p_status)`; direct browser table writes are denied. Existing POS checkout is unchanged. Do not check out an order a second time at POS: use **Fulfill order**.
 
 Most new UI logic is isolated in `src/sales-orders.js`; `src/app.js` has only module wiring, navigation, refresh and login-state cleanup. Coordinate edits to that shared file. See VERIFICATION for automated evidence and required live checks.
