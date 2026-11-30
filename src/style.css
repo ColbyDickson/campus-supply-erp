@@ -37,3 +37,5 @@ dialog .mono { overflow-wrap: anywhere; }
   #customer-return-form .table-wrap select { min-width: 0; max-width: 100%; width: 100%; }
 }
 dialog:has(#customer-return-form) { width: min(1100px, 92vw); }
+
+.expense-panel{font-size:1rem}.expense-panel p{font-size:1rem}.expense-panel table{font-size:.875rem}.expense-panel th,.expense-panel small{font-size:.75rem}.expense-panel td small{white-space:normal;max-width:260px}.expense-panel .small-button{font-size:.8rem}
