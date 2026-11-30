@@ -74,7 +74,7 @@ Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scann
 - On-hand inventory by item and location; transfers with weighted average costing; cycle-count and damage adjustments with explanations.
 - Transactional multi-line checkout, repeated-scan aggregation, database-controlled prices, stored tax rate, discounts, revenue, product costs, and receipts. Negative stock is rejected. A checkout retried with the same request ID records only one sale.
 - Code 128 labels, keyboard/USB scan-to-add, scan-to-adjust, and scan-to-receive against an open PO.
-- Production orders for BOM kits: component availability check and issue by location, finished item receipt at rolled-up component cost, start/finish timestamps, quality reason codes for scrap/rework, and date-range yield, scrap, unit-cost, and cycle-time metrics (migration 009).
+- Production orders for BOM kits: component availability check and issue by location, work-in-progress valuation, finished item receipt at rolled-up component cost, start/finish timestamps, quality reason codes for scrap/rework, all-scrap expense, and date-range yield, scrap, unit-cost, and cycle-time metrics (migration 009).
 - Daily and weekly sales, recent receipts, top products, low-stock order suggestions with order-by dates, inventory by location, supplier performance, modeled P&L, and period inventory turnover, all calculated from records.
 - Customer sign-up/login, safe item and location availability, pickup-order requests, and customer-only order history (migration 008).
 - Realistic starting records and historical demand with weekday, item-popularity, and seasonal differences.

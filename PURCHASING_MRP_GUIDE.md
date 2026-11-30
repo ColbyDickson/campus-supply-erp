@@ -83,7 +83,7 @@ Overdue unreceived POs and unassigned incoming units are excluded from timely MR
 
 ### Production orders and MRP connection
 
-The Production page creates a planned order, issues its BOM components at the selected location, then completes it with good, scrapped and reworked quantities. Issuing a build checks and locks all component balances before deducting any stock, records component costs and movement rows, and moves the order to In Progress. Completion receives only good units into finished stock; the total component cost is allocated across good output. Scrap or rework requires a reason code and explanation. Cancellation is available only before issue.
+The Production page creates a planned order, issues its BOM components at the selected location, then completes it with good, scrapped and reworked quantities. Issuing a build checks and locks all component balances before deducting any stock, records component costs and movement rows, and moves the order to In Progress. The issued material value stays in WIP inventory until completion. Completion receives only good units into finished stock; the total component cost is allocated across good output. An all-scrap build has no finished receipt and records a production scrap expense. Scrap or rework requires a reason code and explanation. Cancellation is available only before issue.
 
 Migration 009 replaces the empty `public.mrp_firm_build_supply` view with issued work orders that are not yet completed:
 
@@ -107,6 +107,7 @@ Migration 009 replaces the empty `public.mrp_firm_build_supply` view with issued
 - Fulfill/cancel a sales order and recheck MRP. Sales fulfillment should move demand out of the plan and update financial reporting once.
 - Confirm another enrolled user sees changes through the idle refresh/manual Refresh. Try concurrent receipts/payments for the last remaining quantity/balance on a disposable test project: reject over-receipt/overpayment.
 - Create and issue a kit build. Check component quantities and movements at the selected location; try an insufficient build and confirm no component is deducted. Complete with good, scrap and rework quantities, require a reason/note, and confirm only good units arrive at rolled-up component cost.
+- While a build is In Progress, confirm component cost remains in current inventory valuation as WIP. Complete an all-scrap order and confirm it records a production scrap expense without receiving a finished item.
 - Change the report date range and confirm order totals, yield, scrap rate, material cost and cycle time follow stored production records. Confirm an issued build appears as firm supply in MRP and an unissued or completed build does not.
 - Check small/mobile screens, keyboard navigation, email client handoff and printed PO readability.
 
