@@ -41,7 +41,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
   const user={id:'44444444-4444-4444-8444-444444444444',email:'teammate@example.com',aud:'authenticated',role:'authenticated'};
   const supplier='55555555-5555-4555-8555-555555555555';
   const products=[{id:p,name:'Blue ballpoint pen',sku:'PEN',barcode:'CS00001',category:'Writing',supplier_id:supplier,price:1,standard_cost:0.35,reorder_point:5,lead_days:4,is_kit:false}];
-  const rows={products,suppliers:[{id:supplier,name:'Test writing supplier',email:'orders@example.com',phone:'801-555-0100',quoted_lead_days:4,payment_term_days:30}],purchase_orders:[],locations:[{id:l,name:'Storefront'},{id:other,name:'Stockroom'}],stock:[{product_id:p,location_id:l,quantity:10,average_cost:0.35},{product_id:p,location_id:other,quantity:5,average_cost:0.35}],customers:[{id:'77777777-7777-4777-8777-777777777777',name:'Test customer'}],sales_orders:[],settings:{tax_rate:0.0725,ordering_cost:25,annual_holding_rate:0.25},sales:[],movements:[]};
+  const rows={products,suppliers:[{id:supplier,name:'Test writing supplier',email:'orders@example.com',phone:'801-555-0100',quoted_lead_days:4,payment_term_days:30}],purchase_orders:[],locations:[{id:l,name:'Storefront'},{id:other,name:'Stockroom'}],stock:[{product_id:p,location_id:l,quantity:10,average_cost:0.35},{product_id:p,location_id:other,quantity:5,average_cost:0.35}],bom:[],customers:[{id:'77777777-7777-4777-8777-777777777777',name:'Test customer'}],sales_orders:[],settings:{tax_rate:0.0725,ordering_cost:25,annual_holding_rate:0.25},sales:[],movements:[]};
   let checkoutCalls=0, printed=0, orderCalls=0, orderRequest, failFulfill=true, orderUnavailable=false, planningUnavailable=false,reviewed=false;
   const payments=[];rows.operating_expenses=[];const expenseRequests=[];let expenseUnavailable=false;
   const mockPlan=()=>[{...products[0],safety_stock:2,review_days:7,daily_usage:3,annual_demand:1095,unit_cost:.35,holding_cost:.0875,ordering_cost:rows.settings.ordering_cost,holding_rate:rows.settings.annual_holding_rate,on_hand:rows.stock.reduce((n,x)=>n+x.quantity,0),incoming:0,inventory_position:13,reorder_point:14,eoq:791,suggested_quantity:791,order_by:'2026-11-25',last_reviewed:reviewed?new Date().toISOString():null,last_decision:reviewed?'Defer':null,review_due:'2026-11-30',history_from:'2026-05-23',history_through:'2026-11-22',history_days:184}];
@@ -189,7 +189,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     await waitFor(()=>w.document.querySelector('#modal').textContent.includes('Status: Closed'));assert.equal(rows.stock[0].quantity,6);click(w,'close');
     orderUnavailable=true;click(w,'refresh');await waitFor(()=>w.document.querySelector('.page').textContent.includes('005_sales_orders.sql'));
     click(w,'nav:checkout');assert.ok(w.document.querySelector('#sale-form'));
-    click(w,'nav:guide');assert.match(w.document.querySelector('.page').textContent,/To build/);
+    click(w,'nav:guide');assert.match(w.document.querySelector('.page').textContent,/Implemented · migration 010/);
     planningUnavailable=true;click(w,'nav:mrp');await waitFor(()=>w.document.querySelector('.page').textContent.includes('006_supplier_planning_mrp.sql'));click(w,'nav:checkout');assert.ok(w.document.querySelector('#sale-form'));
   }catch(error){
     console.error('UI failure notice:',w.document.querySelector('#notice')?.textContent);
@@ -205,7 +205,7 @@ test('inventory availability and returns UI validate quality, retain uncertain e
   const now=new Date().toISOString(),product={id:p,name:'Pen <script>',sku:'PEN',barcode:'CS00001',price:3,standard_cost:1,reorder_point:5,lead_days:4,category:'Writing'};
   const original={id:sale,location_id:loc,created_at:now,subtotal:6,discount:1,tax:.36,total:5.36,cogs:2,sale_lines:[{quantity:2,unit_price:3,products:product}]};
   const receipt={...original,lines:[{id:lineId,product_id:p,name:product.name,sku:'PEN',quantity:2,returned:0,remaining:2,net_amount:5,tax_amount:.36}]};
-  const rows={products:[product],locations:[{id:loc,name:'Storefront'}],stock:[{product_id:p,location_id:loc,quantity:8,average_cost:1}],settings:{tax_rate:.0725},customers:[],sales:[original],movements:[],customer_returns:[]};
+  const rows={products:[product],locations:[{id:loc,name:'Storefront'}],stock:[{product_id:p,location_id:loc,quantity:8,average_cost:1}],bom:[],settings:{tax_rate:.0725},customers:[],sales:[original],movements:[],customer_returns:[]};
   let savedRequest,calls=0,printed=0,unavailable=false;
   w.print=()=>printed++;
   class NoNetworkWebSocket {static OPEN=1;static CLOSED=3;constructor(){this.readyState=0;}addEventListener(){}removeEventListener(){}send(){}close(){this.readyState=3;}}

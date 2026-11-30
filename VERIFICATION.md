@@ -20,7 +20,7 @@ Use a fresh test Supabase project first. These operations change that project's 
 - Try a checkout retry after a simulated lost response. Retry the same pending request; it should show the original receipt and deduct stock once. The UI preserves the pending checkout ID in browser storage. Stock adjustments/transfers do not yet have persisted idempotency keys: if a response is lost, check activity before resubmitting rather than blindly repeating.
 - Transfer stock between two locations with different average costs. Check total units and value before/after and the destination weighted average. Sub-cent average-cost rounding may occur; displayed totals should reconcile to the cent.
 - Record damage and a cycle-count correction with clear explanations. Damage must remove stock. Confirm the movement, financial adjustment expense and period boundaries. Changing inventory is not a substitute for purchasing/receiving.
-- Print all labels at 100% scale on paper. Attach labels to physical supplies. Test the real USB scanner (configured to append Enter) in Checkout and Inventory search. A valid unknown code must show an error; repeated scans add units up to available stock. Barcode images existing on screen is not sufficient evidence.
+- Print all labels at 100% scale on paper. Attach labels to physical supplies. Test the real USB scanner (configured to append Enter) in Checkout, Inventory search, and a PO receive dialog. A valid unknown code must show an error; repeated scans add units up to available stock. Barcode images existing on screen is not sufficient evidence.
 - Print a receipt and inspect item names, quantities, prices, discount and tax. Test mobile and desktop navigation, sign-out, dialogs, keyboard focus and printing in the browsers you will actually use.
 - Reports use UTC dates; individual timestamps use local display time. Near midnight, select the correct UTC report date. Check that the chart, P&L and product totals derive from all matching stored rows, including histories longer than Supabase's default 1000-row REST limit (aggregation runs in SQL).
 
@@ -58,19 +58,30 @@ After review, use a separate test Supabase project for these manual checks befor
 
 ## Purchasing / suppliers / MRP acceptance (006/007)
 
-Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production-owner view contract. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
+Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production supply explanation. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
 
-Migration 006's empty firm-build supply adapter truthfully reports zero scheduled production output until the production owner connects issued work orders. MRP's suggested Make rows do not execute builds. All five seeded BOMs are single-level; optional nested BOMs are rejected explicitly.
+MRP's suggested Make rows do not execute builds. Migration 010 makes issued production orders firm finished-item supply; all five seeded BOMs are single-level, and nested BOMs are rejected explicitly.
 
 ## Inventory, returns and exchanges acceptance (009)
 
 See [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for the coordinator's migration order, exact accounting policy, retry behavior and nine-step live checklist. `npm test` includes local database cases for return limits, discounted partial/full/free refunds, tax/cost preservation, weighted restocking, quality write-off, exchange settlement/atomicity, retry deduplication, permissions, dated financial/trend effects, and stock-ledger reconciliation. It also checks prioritized/location-specific backorders, scheduled versus conditional supplier dates, overdue/cancelled/wrong-location incoming supply, and shortage changes after receipts, transfers, adjustments and returns. DOM tests exercise lookup, quality validation, exchange preview, a lost-response retry and missing-009 guidance.
 
-No shared Supabase migrations were executed. Real Supabase Auth/API/Realtime, concurrent sessions, printed barcode hardware and actual money movement are not validated by the automated suite. Payments/refunds are simulated. Production dates depend on the production owner's issued-build adapter.
+No shared Supabase migrations were executed. Real Supabase Auth/API/Realtime, concurrent sessions, printed barcode hardware and actual money movement are not validated by the automated suite. Payments/refunds are simulated.
 
 Feature 009 was also checked in headless Chromium at desktop (1440 px) and mobile (390 px) widths using a fake Supabase transport: inventory/backorder display, quality-exchange inputs, refund estimate, submission and the saved settlement receipt. No page errors or viewport overflow remained. This is real-browser layout/interaction evidence with fake data; it does not establish live Supabase, real payments, Realtime or scanner behavior.
 
 At the capability 2/5 handoff, `npm test` passed **62 tests**, with zero failures/skips. This includes applying 009 to the six-month seeded dataset, proving pre-existing business records and financial report fields are preserved, and verifying exact allocation for every legacy receipt. The final `docs/` output is generated from the reviewed source.
+
+## Production acceptance (migration 010)
+
+- Apply `supabase/010_production.sql` after 009. Confirm the Production page and other modules load.
+- Create an order for a seeded BOM parent. Verify the component preview multiplies the BOM by planned quantity and the chosen location/date are stored.
+- Issue the order. Confirm each component is deducted once at its location's current average cost and the material snapshot agrees with movements. An insufficient component balance must roll back the entire issue. Issued material cost remains in current inventory value as WIP; the issued build appears as firm supply in MRP.
+- Complete with good, scrap and rework quantities totaling the started quantity. Scrap/rework need a reason and note; invalid totals and missing reasons must fail. Confirm only good output enters stock at rolled-up component cost. An all-scrap build records production expense without receiving finished goods.
+- Confirm planned orders can be cancelled without stock movement, but issued/completed orders cannot be cancelled. Repeating issue/completion cannot duplicate movements.
+- Change the date range and verify order count, completed count, first-pass yield, scrap rate, material cost and average cycle time recompute from stored production records. Confirm completed builds stop counting as open MRP supply and returns remain in P&L.
+
+Migration 010 and production flows have not been database-tested or live-verified in the shared Supabase project. No production checks are included in the existing 62-test claim above.
 
 ## Operating expense integration (011)
 

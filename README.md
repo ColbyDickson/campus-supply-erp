@@ -2,7 +2,7 @@
 
 A team class project for a fictional campus supplies retailer that also assembles kits. The connected ERP is in active development; remaining capabilities are tracked in the Project guide.
 
-The app connects staff login, inventory at three locations, adjustments, transfers, barcode checkout, sales orders, supplier management, purchasing, MRP, and financial reports to a shared Supabase PostgreSQL database. Future work is tracked in [PROJECT_PLAN.md](PROJECT_PLAN.md) and inside the app's Project guide.
+The app connects staff login, inventory at three locations, adjustments, transfers, barcode checkout/receiving, sales orders, returns, production, supplier management, purchasing, MRP, and financial reports to a shared Supabase PostgreSQL database. Future work is tracked in [PROJECT_PLAN.md](PROJECT_PLAN.md) and inside the app's Project guide.
 
 ## Set it up without installing anything
 
@@ -73,7 +73,8 @@ Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scann
 - Staff authentication and explicit enrollment; row-level security on all business tables.
 - On-hand inventory by item and location; transfers with weighted average costing; cycle-count and damage adjustments with explanations.
 - Transactional multi-line checkout, repeated-scan aggregation, database-controlled prices, stored tax rate, discounts, revenue, product costs, and receipts. Negative stock is rejected. A checkout retried with the same request ID records only one sale.
-- Code 128 labels, keyboard/USB scan-to-add, and scan-to-adjust.
+- Code 128 labels, keyboard/USB scan-to-add, scan-to-adjust, and scan-to-receive against an open PO.
+- Production orders for BOM kits: component issue by location, work-in-progress valuation, finished goods at rolled-up component cost, start/finish timestamps, quality reason codes for scrap/rework, all-scrap expense, and date-range yield, scrap, unit-cost and cycle-time metrics (migration 010).
 - Daily and weekly sales, recent receipts, top products, low-stock order suggestions with order-by dates, inventory by location, supplier performance, modeled P&L, and period inventory turnover, all calculated from records.
 - Customer sign-up/login, safe item and location availability, pickup-order requests, and customer-only order history (migration 008).
 - Realistic starting records and historical demand with weekday, item-popularity, and seasonal differences.
@@ -82,9 +83,9 @@ Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scann
 
 ## What remains before the final demo
 
-Production operations and quality metrics, production-to-MRP firm-supply integration, a team wow feature, and live acceptance checks remain. Inventory backorders/availability and returns/exchanges are implemented in migration 009; see [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for setup, accounting and verification. Five single-level kit BOMs are supplied; build execution belongs to the production module. Purchasing/MRP functionality is documented in [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md).
+The team wow feature and live acceptance checks remain. Inventory backorders/availability and returns/exchanges are implemented in migration 009; production and issued-build MRP integration are implemented in migration 010. See [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for inventory/returns setup and [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md) for procurement and production/MRP details. Five single-level kit BOMs are supplied.
 
-The starter P&L covers the events implemented so far. Purchasing now records receipt bills and payments separately; bill payment is not another P&L expense. With migration 009, returns reverse original net revenue, tax and COGS, and unsaleable returns record a write-off expense. Rent, payroll, production accounting and a full accounting general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
+Purchasing records receipt bills and payments separately; bill payment is not another P&L expense. Migration 009 links returns to the original revenue, tax and COGS; migration 010 adds WIP inventory valuation and all-scrap production expense. Rent, payroll and a full general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
 
 See [PROJECT_PLAN.md](PROJECT_PLAN.md) for ownership and build order and [VERIFICATION.md](VERIFICATION.md) for checks to run before demonstrating.
 
@@ -152,7 +153,9 @@ The customer portal is a separate sign-in path on the same site. A customer can 
 
 After review/merge, the project coordinator should apply `supabase/008_customer_portal.sql` once, after migrations 001–007. It creates the customer-to-login link and restricted database functions. It does not reset or seed existing data. Do not rerun earlier schema or sample-data files. On a completely new project, finish the initial setup and apply migrations in order before 008. Customer sign-up requires a verified email; the first verified sign-in creates or links that email to a customer record.
 
-The Reports page includes daily or weekly sales, top-selling items, current inventory by location, items with suggested purchase quantities and order-by dates, and supplier scorecards comparing actual and quoted lead time alongside on-time and fill rates. These figures use the existing sales, stock, purchasing, and supplier history. Reports that depend on later production and returns records can expand when those modules are built.
+After migration 009 is applied, the coordinator should apply `supabase/010_production.sql` once. It adds production work orders, material issues, WIP-aware financial reporting, quality history, and issued-build supply for MRP. It does not reset or seed existing data. Then apply `supabase/011_financial_reporting_expenses.sql`, or reapply it if it was already installed before 010, so the production migration's replacement `financial_report` continues to include operating expenses. For a new project, apply migrations 004–010 in order after initial setup, then 011. Do not rerun migrations already applied except for the documented repeat-safe reapplication of 011 after production.
+
+The Reports page includes daily or weekly sales, top-selling items, current inventory by location, items with suggested purchase quantities and order-by dates, and supplier scorecards comparing actual and quoted lead time alongside on-time and fill rates. Production reports include stored build history, yield, scrap, component cost and cycle time.
 
 ### Interface for other feature owners
 
@@ -171,6 +174,10 @@ After migrations 001–008, the coordinator applies **only `supabase/009_invento
 Inventory now shows backorders computed from open sales orders at each location, scheduled incoming supply dates, and clearly labeled supplier lead-time estimates. Returns & exchanges uses original receipt lines, limits cumulative refunds, restocks good items at original cost, writes off failed-quality items with reasons, and records a linked replacement sale atomically. P&L, turnover and sales trends include returns on the date processed. Payments/refunds remain simulated.
 
 Read [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for simple usage steps, migration details, team interfaces, accounting rules and the live acceptance checklist. Automated tests use local PostgreSQL and fake network transport; live Supabase, simultaneous sessions and physical hardware still need team verification.
+
+## Production orders (capability 6)
+
+After review/merge, apply [supabase/010_production.sql](supabase/010_production.sql) after `009_inventory_returns_exchanges.sql`. Then apply [supabase/011_financial_reporting_expenses.sql](supabase/011_financial_reporting_expenses.sql), or reapply it if it was already installed, so the production migration’s replacement `financial_report` continues to include operating expenses. In Production, create a BOM build, issue components from a selected location, and complete it with good, scrap and rework quantities. The server locks component stock, snapshots actual component costs, receives only good finished units, records timestamps and quality reasons, and updates MRP as an issued build. Component value remains in WIP inventory during the build. Material cost is allocated to good output; an all-scrap build records a production loss. The report computes yield, scrap rate, material cost and elapsed time from stored orders. Labor and partial production are not modeled. Verify migration 010 against a separate test project before applying it to the shared database.
 
 ## Operating expenses (011)
 

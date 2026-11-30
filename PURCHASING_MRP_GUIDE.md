@@ -9,9 +9,10 @@ The project coordinator has already applied 001–005. Preserve those files and 
 1. Review and merge the purchasing/MRP pull request into `main`.
 2. In Supabase SQL Editor, run [006_supplier_planning_mrp.sql](supabase/006_supplier_planning_mrp.sql) **once**, in a new query. It adds fields, policies, tables and database functions. It does not reset or reseed stock or sales.
 3. Run [007_supplier_history.sql](supabase/007_supplier_history.sql), in another new query. It links the original generated historical replenishments to varied sample PO, receipt and payment records. It does **not** receive the inventory again. A marker prevents duplicate imports if 007 is repeated.
-4. Wait for GitHub Pages to finish deploying `main /docs`, then hard-refresh the website. Purchasing has three sections; MRP has its own navigation item.
+4. Apply `supabase/010_production.sql` once after migration 009 (inventory returns/exchanges). It adds work orders, production results and the MRP firm-build supply view.
+5. Wait for GitHub Pages to finish deploying `main /docs`, then hard-refresh the website. Purchasing has three sections; MRP and Production have their own navigation items.
 
-If the update is missing, Purchasing/MRP displays setup guidance. Existing POS and sales orders keep working. If a SQL query reports an error, retain the exact message; do not rerun older setup/seed scripts or reset the database. Applying 006 again is not supported. New installations should apply 001, 002, create/enroll staff as in README, then 004, 005, 006 and 007.
+If an update is missing, its page displays setup guidance. Existing POS and sales orders keep working. If a SQL query reports an error, retain the exact message; do not rerun older setup/seed scripts or reset the database. Applying 006 or 010 again is not supported. New installations should apply 001, 002, create/enroll staff as in README, then 004, 005, 006, 007, 008, 009 and 010.
 
 ## Purchase and receive
 
@@ -80,11 +81,11 @@ Example: a confirmed order needs 10 kits, 3 finished kits are available, and eac
 
 Overdue unreceived POs and unassigned incoming units are excluded from timely MRP supply and shown as warnings. Update their delivery plans or arrange transfers/expediting. Original promised dates remain available for supplier scoring. Nested BOMs are optional in the assignment and this implementation explicitly rejects them; use the five single-level kit BOMs. Missing BOMs are flagged for correction.
 
-### Production-owner integration contract
+### Production orders and MRP connection
 
-The current main branch does not yet contain a production module. MRP already plans Make quantities and components, but it cannot execute builds. That is the production owner's feature.
+The Production page creates a planned order, issues its BOM components at the selected location, then completes it with good, scrapped and reworked quantities. Issuing a build checks and locks all component balances before deducting any stock, records component costs and movement rows, and moves the order to In Progress. The issued material value stays in WIP inventory until completion. Completion receives only good units into finished stock; the total component cost is allocated across good output. An all-scrap build has no finished receipt and records a production scrap expense. Scrap or rework requires a reason code and explanation. Cancellation is available only before issue.
 
-Migration 006 creates an initially empty `public.mrp_firm_build_supply` view, with columns:
+Migration 010 replaces the empty `public.mrp_firm_build_supply` view with issued work orders that are not yet completed:
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -93,9 +94,7 @@ Migration 006 creates an initially empty `public.mrp_firm_build_supply` view, wi
 | available_date | date | Expected completion date, UTC |
 | quantity | integer | Remaining good output expected |
 
-In a follow-up migration, the production owner should replace the view with active **issued** work orders whose components are already deducted from stock. Exclude completed/cancelled orders, scrapped output, unissued plans and MRP suggestions. Return only remaining expected good output, not total originally started units. Preserve `security_invoker=true` and staff-only underlying access. If unissued firm builds are to be counted, also extend MRP to reserve/explode their unissued component requirements; do not expose them as free finished supply.
-
-The automated test replaces this view with a firm fixture and verifies that early supply offsets builds while late supply does not. Until connected, firm-build output is truthfully zero. After production integration, verify component stock plus firm output is neither duplicated nor omitted.
+`available_date` comes from the production order's target finish date. Only In Progress work orders count; unissued plans and completed output are excluded. Components are already deducted from stock, so MRP must not subtract their BOM a second time for issued builds. The view keeps `security_invoker=true` and is readable only to authenticated staff through the underlying row policy.
 
 ## Verify live before the demo
 
@@ -107,6 +106,10 @@ The automated test replaces this view with a firm fixture and verifies that earl
 - Place an unfulfilled kit order large enough to exceed finished stock and component supply. Recalculate MRP. Add a timely PO at its location; the shortage should fall. Move its planning ETA after the requirement: the early shortage must reappear.
 - Fulfill/cancel a sales order and recheck MRP. Sales fulfillment should move demand out of the plan and update financial reporting once.
 - Confirm another enrolled user sees changes through the idle refresh/manual Refresh. Try concurrent receipts/payments for the last remaining quantity/balance on a disposable test project: reject over-receipt/overpayment.
-- Verify production's firm-build adapter when that teammate merges it. Check small/mobile screens, keyboard navigation, email client handoff and printed PO readability.
+- Create and issue a kit build. Check component quantities and movements at the selected location; try an insufficient build and confirm no component is deducted. Complete with good, scrap and rework quantities, require a reason/note, and confirm only good units arrive at rolled-up component cost.
+- While a build is In Progress, confirm component cost remains in current inventory valuation as WIP. Complete an all-scrap order and confirm it records a production scrap expense without receiving a finished item.
+- Change the report date range and confirm order totals, yield, scrap rate, material cost and cycle time follow stored production records. Confirm an issued build appears as firm supply in MRP and an unissued or completed build does not.
+- Check small/mobile screens, keyboard navigation, email client handoff and printed PO readability.
 
 Automated evidence uses actual PostgreSQL via PGlite plus the compiled UI in Happy DOM with a fake Supabase transport and canvas text measurement. It checks algorithms, access rules, regression flows, import invariants, and form behavior. Actual Supabase/PostgREST, SMTP/email delivery, scanner hardware, real browser rendering/printing and true simultaneous sessions are not established by these tests. This environment does not offer the Sites browser-control tool, so no real-browser QA is claimed.
+
