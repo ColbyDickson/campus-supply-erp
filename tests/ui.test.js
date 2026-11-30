@@ -61,6 +61,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     else if(path.endsWith('/rpc/is_staff'))result=true;
     else if(path.endsWith('/rpc/financial_report'))result={net_sales:20,cogs:7,gross_profit:13,operating_profit:13,inventory_adjustment_expense:0,current_inventory:5.25,opening_inventory:10,closing_inventory:5.25,turnover:0.918};
     else if(path.endsWith('/rpc/sales_summary'))result={receipt_count:2,daily_sales:[{day:'2026-11-08',revenue:20}],top_items:[{name:'Blue ballpoint pen',sku:'PEN',units:20,sales:20}]};
+    else if(path.endsWith('/rpc/inventory_availability'))result={rows:[],backorders:[]};
     else if(path.endsWith('/rpc/replenishment_plan'))result=mockPlan();
     else if(path.endsWith('/rpc/supplier_scorecards'))result=rows.suppliers.map(s=>({...s,orders:rows.purchase_orders.length,eligible_orders:1,sample_orders:0,on_time_rate:1,fill_rate:1,actual_days:4,quoted_days:4,owed:mockBills().reduce((n,b)=>n+b.outstanding,0),overdue:0,rating:'Keep'}));
     else if(path.endsWith('/rpc/supplier_bills'))result=mockBills();
@@ -180,4 +181,75 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     console.error('UI failure stage:',w.document.querySelector('h1')?.textContent,w.document.querySelector('#modal')?.innerHTML.slice(0,200));
     throw error;
   }finally{await new Promise(r=>setTimeout(r,50));await w.happyDOM.close();}
+});
+
+test('inventory availability and returns UI validate quality, retain uncertain exchanges and retry the identical request',async()=>{
+  const {window:w,code}=await openApp();
+  const p='11111111-1111-4111-8111-111111111111',loc='22222222-2222-4222-8222-222222222222',sale='33333333-3333-4333-8333-333333333333',lineId='55555555-5555-4555-8555-555555555555';
+  const user={id:'44444444-4444-4444-8444-444444444444',email:'returns@example.com',aud:'authenticated',role:'authenticated'};
+  const now=new Date().toISOString(),product={id:p,name:'Pen <script>',sku:'PEN',barcode:'CS00001',price:3,standard_cost:1,reorder_point:5,lead_days:4,category:'Writing'};
+  const original={id:sale,location_id:loc,created_at:now,subtotal:6,discount:1,tax:.36,total:5.36,cogs:2,sale_lines:[{quantity:2,unit_price:3,products:product}]};
+  const receipt={...original,lines:[{id:lineId,product_id:p,name:product.name,sku:'PEN',quantity:2,returned:0,remaining:2,net_amount:5,tax_amount:.36}]};
+  const rows={products:[product],locations:[{id:loc,name:'Storefront'}],stock:[{product_id:p,location_id:loc,quantity:8,average_cost:1}],settings:{tax_rate:.0725},customers:[],sales:[original],movements:[],customer_returns:[]};
+  let savedRequest,calls=0,printed=0,unavailable=false;
+  w.print=()=>printed++;
+  class NoNetworkWebSocket {static OPEN=1;static CLOSED=3;constructor(){this.readyState=0;}addEventListener(){}removeEventListener(){}send(){}close(){this.readyState=3;}}
+  w.WebSocket=NoNetworkWebSocket;
+  w.fetch=async(input,init={})=>{
+    const url=new URL(typeof input==='string'?input:input.url),path=url.pathname,data=init.body?JSON.parse(init.body):{};
+    const response=(result,status=200)=>new w.Response(JSON.stringify(result),{status,headers:{'content-type':'application/json'}});
+    if(unavailable&&(path.endsWith('/rpc/inventory_availability')||path.endsWith('/customer_returns')))return response({code:'PGRST202',message:'Migration 009 not applied'},404);
+    let result;
+    if(path==='/auth/v1/token'){
+      result={access_token:`${btoa('{}')}.${btoa(JSON.stringify({sub:user.id,role:'authenticated',exp:Math.floor(Date.now()/1000)+3600}))}.signature`,refresh_token:'test-refresh',expires_in:3600,token_type:'bearer',user};
+    }else if(path==='/auth/v1/user')result={user};
+    else if(path.endsWith('/rpc/is_staff'))result=true;
+    else if(path.endsWith('/rpc/financial_report'))result={net_sales:5,cogs:2,gross_profit:3,operating_profit:3,inventory_adjustment_expense:0,current_inventory:8,opening_inventory:10,closing_inventory:8,turnover:.22};
+    else if(path.endsWith('/rpc/sales_summary'))result={receipt_count:1,daily_sales:[],top_items:[]};
+    else if(path.endsWith('/rpc/replenishment_plan')||path.endsWith('/rpc/supplier_scorecards'))result=[];
+    else if(path.endsWith('/rpc/inventory_availability'))result={rows:[{product_id:p,location_id:loc,on_hand:8,committed:10,backordered:2,lead_days:4,available_date:'2099-01-05',basis:'Estimate if ordered today',overdue_incoming:0}],backorders:[{order_id:sale,product_id:p,location_id:loc,required_date:'2099-01-01',ordered:10,shortage:2}]};
+    else if(path.endsWith('/rpc/returnable_receipt')){assert.equal(data.p_sale,sale);result=receipt;}
+    else if(path.endsWith('/rpc/process_customer_return')){
+      calls++;
+      if(!savedRequest){
+        savedRequest=data;assert.equal(data.p_lines[0].reason,'QUALITY_FAILURE');assert.equal(data.p_lines[0].disposition,'WRITE_OFF');assert.equal(data.p_replacements[0].quantity,1);
+        rows.stock[0].quantity--;receipt.lines[0].returned=1;receipt.lines[0].remaining=1;
+        rows.customer_returns.unshift({id:data.p_id,sale_id:sale,location_id:loc,exchange_sale_id:data.p_id,created_at:now,net_refund:2.5,tax_refund:.18,cost_reversed:1,quality_loss:1,settlement:.54,customer_return_lines:[{...data.p_lines[0],product_name:product.name,net_refund:2.5,tax_refund:.18}]});
+        return response({message:'Simulated lost response'},503);
+      }
+      assert.deepEqual(data,savedRequest);result=data.p_id;
+    }else if(path.startsWith('/rest/v1/')){
+      const table=path.split('/').at(-1),values=rows[table];assert.notEqual(values,undefined,`Unhandled table ${table}`);
+      result=table==='settings'?values:url.searchParams.has('id')?values.find(v=>v.id===url.searchParams.get('id').slice(3)):values;
+    }else assert.fail(`Unexpected request ${path}`);
+    return response(result);
+  };
+  const input=(selector,value,type='input')=>{const el=w.document.querySelector(selector);assert.ok(el,selector);el.value=value;el.dispatchEvent(new w.Event(type,{bubbles:true}));};
+  try{
+    w.localStorage.setItem('campus-connection',JSON.stringify({url:'https://demo.supabase.co',key:'sb_publishable_test'}));w.eval(code);
+    await waitFor(()=>w.document.querySelector('#login-form'));
+    input('[name="email"]','returns@example.com');input('[name="password"]','test-password');submit(w,'#login-form');
+    await waitFor(()=>w.document.querySelector('[data-act="nav:inventory"]'));
+    click(w,'nav:inventory');assert.match(w.document.querySelector('.page').textContent,/2 backordered/);assert.match(w.document.querySelector('.page').textContent,/Estimate if ordered today/);
+    click(w,'nav:returns');await waitFor(()=>w.document.querySelector('#return-lookup-form'));
+    input('#return-lookup-form input','bad-id');submit(w,'#return-lookup-form');await waitFor(()=>w.document.querySelector('#notice').textContent.includes('full receipt UUID'));
+    click(w,`rt-receipt:${sale}`);await waitFor(()=>w.document.querySelector('#customer-return-form'));
+    assert.equal(w.document.querySelector('#modal script'),null);
+    input(`[name="return-${lineId}"]`,'1');input(`[name="note-${lineId}"]`,'Leaking ink');input(`[name="reason-${lineId}"]`,'QUALITY_FAILURE','change');
+    submit(w,'#customer-return-form');await waitFor(()=>w.document.querySelector('#notice').textContent.includes('Write off'));assert.equal(calls,0);
+    input(`[name="disposition-${lineId}"]`,'WRITE_OFF','change');
+    const toggle=w.document.querySelector('[name="exchange"]');toggle.checked=true;toggle.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(w.document.querySelector('#replacement-fields').disabled,false);
+    input(`[name="replace-${p}"]`,'1');assert.match(w.document.querySelector('#return-estimate').textContent,/Collect \$0.54/);
+    submit(w,'#customer-return-form');await waitFor(()=>w.document.querySelector('[data-act="rt-retry"]')&&!w.document.querySelector('#modal').open);
+    await waitFor(()=>w.document.querySelector('#notice').textContent.includes('lost response'));
+    assert.equal(JSON.parse(w.localStorage.getItem(`campus-pending-return:${user.id}`)).p_id,savedRequest.p_id);
+    assert.equal(w.document.querySelector('#return-lookup-form button').disabled,true);
+    click(w,'rt-retry');await waitFor(()=>w.document.querySelector('#modal').open&&w.document.querySelector('#modal .receipt h2')?.textContent.includes('Collect $0.54'));
+    assert.equal(calls,2);assert.equal(rows.stock[0].quantity,7);assert.equal(w.localStorage.getItem(`campus-pending-return:${user.id}`),null);
+    assert.match(w.document.querySelector('#modal').textContent,/QUALITY_FAILURE/);assert.equal(w.document.querySelector('#modal script'),null);
+    click(w,'print-receipt');assert.equal(printed,1);click(w,'close');
+    unavailable=true;click(w,'nav:inventory');click(w,'refresh');await waitFor(()=>w.document.querySelector('.page').textContent.includes('Backorders and availability need setup'));
+    assert.ok(w.document.querySelector(`[data-act="adjust:${p}"]`));
+    click(w,'nav:returns');await waitFor(()=>w.document.querySelector('.page').textContent.includes('Returns setup is unavailable'));
+  }catch(error){console.error('Returns UI stage:',w.document.querySelector('h1')?.textContent,w.document.querySelector('#notice')?.textContent,w.document.querySelector('#modal')?.textContent.slice(0,200));throw error;}finally{await new Promise(r=>setTimeout(r,50));await w.happyDOM.close();}
 });

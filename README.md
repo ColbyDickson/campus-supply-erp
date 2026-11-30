@@ -82,9 +82,9 @@ Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scann
 
 ## What remains before the final demo
 
-Returns/exchanges, production operations and quality metrics, production-to-MRP firm-supply integration, complete availability/backorder workflows, a team wow feature, and live acceptance checks remain. Five single-level kit BOMs are supplied; build execution belongs to the production module. Purchasing/MRP functionality is documented in [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md).
+Production operations and quality metrics, production-to-MRP firm-supply integration, a team wow feature, and live acceptance checks remain. Inventory backorders/availability and returns/exchanges are implemented in migration 009; see [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for setup, accounting and verification. Five single-level kit BOMs are supplied; build execution belongs to the production module. Purchasing/MRP functionality is documented in [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md).
 
-The starter P&L covers the events implemented so far. Purchasing now records receipt bills and payments separately; bill payment is not another P&L expense. Rent, payroll, returns and a full accounting general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
+The starter P&L covers the events implemented so far. Purchasing now records receipt bills and payments separately; bill payment is not another P&L expense. With migration 009, returns reverse original net revenue, tax and COGS, and unsaleable returns record a write-off expense. Rent, payroll, production accounting and a full accounting general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
 
 See [PROJECT_PLAN.md](PROJECT_PLAN.md) for ownership and build order and [VERIFICATION.md](VERIFICATION.md) for checks to run before demonstrating.
 
@@ -143,7 +143,7 @@ After review/merge, the project coordinator must run **only `supabase/005_sales_
 1. Open **Sales orders → New sales order**. Choose a customer, pickup location and required date (today in UTC or later), then enter quantities and a discount if needed. The customer records from the existing shared database are reused.
 2. Place the order and view/print the saved quote. It stores server-controlled prices, names/SKUs, tax rate and discount so later catalog/tax changes do not alter this order. Placement records confirmed demand; **it does not reserve physical stock, collect payment, reduce stock or record revenue**.
 3. When handing over the complete order, click **Fulfill order** once. The database checks/locks every item's stock at that location and records one sale/receipt, one set of stock deductions, and current weighted inventory costs. A shortage rejects the entire transaction; receive/transfer stock and retry. Prebuilt kits consume finished stock, matching existing POS, rather than also consuming components.
-4. Use **View receipt**, then **Close order**. Closing changes the workflow only. **Cancel order** is allowed only before fulfillment and has no financial effect. Fulfilled orders cannot be cancelled; future returns/exchanges must link to their stored receipt.
+4. Use **View receipt**, then **Close order**. Closing changes the workflow only. **Cancel order** is allowed only before fulfillment and has no financial effect. Fulfilled orders cannot be cancelled; returns/exchanges use their stored receipt through the Returns & exchanges module (009).
 5. If an order creation response is lost, the saved request remains in that browser for that user; use **Retry / confirm order**. Repeating fulfillment/closing/cancellation also cannot record another sale. Do not clear browser storage or switch browsers to recreate an uncertain order: inspect the list first. The latest orders are paginated, 100 per page. The normal 10-second idle refresh/manual Refresh checks other users' changes; open dialogs defer refresh.
 
 ## Customer portal and manager reports (capabilities 10 and 11)
@@ -163,3 +163,11 @@ The Reports page includes daily or weekly sales, top-selling items, current inve
 - Writes go through staff RPCs `create_sales_order(p_id,p_customer,p_location,p_required_date,p_items,p_discount)` and `transition_sales_order(p_order,p_status)`; direct browser table writes are denied. Existing POS checkout is unchanged. Do not check out an order a second time at POS: use **Fulfill order**.
 
 Most new UI logic is isolated in `src/sales-orders.js`; `src/app.js` has only module wiring, navigation, refresh and login-state cleanup. Coordinate edits to that shared file. See VERIFICATION for automated evidence and required live checks.
+
+## Inventory, returns and exchanges (capabilities 2 and 5)
+
+After migrations 001–008, the coordinator applies **only `supabase/009_inventory_returns_exchanges.sql` once**. Coordinate its filename with other pending team migrations. Do not reset/reseed or rerun the original schema. No shared database was changed to implement or test this feature.
+
+Inventory now shows backorders computed from open sales orders at each location, scheduled incoming supply dates, and clearly labeled supplier lead-time estimates. Returns & exchanges uses original receipt lines, limits cumulative refunds, restocks good items at original cost, writes off failed-quality items with reasons, and records a linked replacement sale atomically. P&L, turnover and sales trends include returns on the date processed. Payments/refunds remain simulated.
+
+Read [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for simple usage steps, migration details, team interfaces, accounting rules and the live acceptance checklist. Automated tests use local PostgreSQL and fake network transport; live Supabase, simultaneous sessions and physical hardware still need team verification.
