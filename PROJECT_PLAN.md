@@ -48,3 +48,7 @@ Use the assignment's full text as the authoritative checklist. This plan summari
 ## Capability 2 and 5 publication handoff
 
 Inventory backorders/availability and receipt-linked returns/exchanges are built and included in the website publication. The in-app Project guide now includes coordinator setup and a simple live verification checklist. Local validation passed 62 automated tests plus Chromium desktop/phone checks with test data. Confirm migration 009 after 008 before claiming connected functionality is live; shared Supabase execution, simultaneous users and physical barcode/printing acceptance remain team responsibilities. See INVENTORY_RETURNS_GUIDE.md for the complete handoff.
+
+## Financial expense handoff update
+
+011 adds overhead entry/voiding to Reports while preserving 009 returns and optional 010 production financial effects. See EXPENSES_HANDOFF.md. The original attached expense migration also numbered 009 is superseded. Coordinate installation as 009 returns → 010 production when ready → 011 expenses; 011 may be installed after 009 and safely reapplied after a later 010. Keep all report keys and regenerate docs/ when combining team changes. Live shared-project tests remain required.

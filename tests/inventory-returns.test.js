@@ -26,7 +26,7 @@ before(async()=>{
     create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     grant usage on schema public,auth to anon,authenticated;`);
-  for(const file of ['001_schema.sql','004_purchasing.sql','005_sales_orders.sql','006_supplier_planning_mrp.sql','008_customer_portal.sql','009_inventory_returns_exchanges.sql'])await db.exec(await readFile(new URL(`../supabase/${file}`,import.meta.url),'utf8'));
+  for(const file of ['001_schema.sql','004_purchasing.sql','005_sales_orders.sql','006_supplier_planning_mrp.sql','008_customer_portal.sql','009_inventory_returns_exchanges.sql','011_financial_reporting_expenses.sql'])await db.exec(await readFile(new URL(`../supabase/${file}`,import.meta.url),'utf8'));
   await q('insert into auth.users(id) values($1),($2),($3)',[staff,otherStaff,outsider]);
   await q("insert into team_members values($1,'Staff'),($2,'Other staff')",[staff,otherStaff]);
   await db.exec(await readFile(new URL('../supabase/007_supplier_history.sql',import.meta.url),'utf8'));
