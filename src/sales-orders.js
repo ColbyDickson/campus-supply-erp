@@ -39,8 +39,8 @@ export function salesOrdersModule({ S, modal, button, options, locationName, loa
     const t=cartTotals(items,S.products,Number(data.get('discount')),S.settings.tax_rate);
     form.querySelector('#order-estimate').textContent=`Estimate: subtotal ${money(t.subtotal)} − discount ${money(t.discount)} + tax ${money(t.tax)} = ${money(t.total)}. Database confirms on save.`;
   }
-  function details(id) {
-    const o=orders.find(o=>o.id===id);
+  function details(id,record) {
+    const o=record||orders.find(o=>o.id===id);
     if(!o)throw new Error('Order is no longer on this page. Refresh the list.');
     const document=`<div class="receipt"><p class="eyebrow">CAMPUS SUPPLY CO. · SALES ORDER</p><h2>${e(S.customers.find(c=>c.id===o.customer_id)?.name)}</h2>
       <p class="mono">Order ${e(o.id)}</p><p>${e(locationName(o.location_id))} · Required ${e(o.required_date)} UTC<br>Status: ${e(o.status)}</p>
@@ -51,6 +51,10 @@ export function salesOrdersModule({ S, modal, button, options, locationName, loa
       <p class="hint">${o.status==='Order Placed'?'No stock is reserved. Fulfill all lines together when handed over. Prices and tax above are fixed; product costs are recorded at fulfillment.':'Fulfillment records stock and financial effects once; closing only ends the workflow. Cancelled orders have no financial effect.'} Class simulation; no card processing.</p></div>`;
     modal.innerHTML=`${document}<div class="dialog-actions">${o.status==='Order Placed'?`${button('Fulfill order',`so-fulfill:${id}`,'primary')}${button('Cancel order',`so-cancel:${id}`,'secondary')}`:''}${o.status==='Fulfilled'?button('Close order',`so-close:${id}`,'primary'):''}${o.sale_id?button('View receipt',`receipt:${o.sale_id}`,'secondary'):''}${button('Print order','print-receipt','secondary')}${button('Done','close','secondary')}</div>`;
     modal.dataset.receipt=document;if(!modal.open)modal.showModal();
+  }
+  async function openDetails(id){
+    const {data,error:err}=await S.client.from('sales_orders').select('*,sales_order_lines(*)').eq('id',id).single();
+    if(err)throw err;details(id,data);
   }
   async function sendPending() {
     if(!pending)return;
@@ -77,6 +81,7 @@ export function salesOrdersModule({ S, modal, button, options, locationName, loa
   async function action(name,id) {
     if(name==='so-new')createDialog();
     else if(name==='so-view')details(id);
+    else if(name==='so-open')await openDetails(id);
     else if(name==='so-retry')await sendPending();
     else if(name==='so-next'||name==='so-prev'){page+=name==='so-next'?1:-1;await refresh();render();}
     else if(['so-fulfill','so-close','so-cancel'].includes(name)){
@@ -84,7 +89,7 @@ export function salesOrdersModule({ S, modal, button, options, locationName, loa
       try {
         const {error:err}=await S.client.rpc('transition_sales_order',{p_order:id,p_status:{'so-fulfill':'Fulfilled','so-close':'Closed','so-cancel':'Cancelled'}[name]});
         if(err)throw err;
-        await load();await refresh();render();details(id);notify('Order updated. Repeated requests will not create a second sale.');
+        await load();await refresh();render();if(orders.some(o=>o.id===id))details(id);else await openDetails(id);notify('Order updated. Repeated requests will not create a second sale.');
       }finally{S.busy=false;}
     }
   }

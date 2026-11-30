@@ -9,10 +9,10 @@ The project coordinator has already applied 001–005. Preserve those files and 
 1. Review and merge the purchasing/MRP pull request into `main`.
 2. In Supabase SQL Editor, run [006_supplier_planning_mrp.sql](supabase/006_supplier_planning_mrp.sql) **once**, in a new query. It adds fields, policies, tables and database functions. It does not reset or reseed stock or sales.
 3. Run [007_supplier_history.sql](supabase/007_supplier_history.sql), in another new query. It links the original generated historical replenishments to varied sample PO, receipt and payment records. It does **not** receive the inventory again. A marker prevents duplicate imports if 007 is repeated.
-4. Apply `supabase/009_production.sql` once after 008 (or after 007 if 008 is not installed yet). It adds work orders, production results and the MRP firm-build supply view.
+4. Apply `supabase/010_production.sql` once after migration 009 (inventory returns/exchanges). It adds work orders, production results and the MRP firm-build supply view.
 5. Wait for GitHub Pages to finish deploying `main /docs`, then hard-refresh the website. Purchasing has three sections; MRP and Production have their own navigation items.
 
-If an update is missing, its page displays setup guidance. Existing POS and sales orders keep working. If a SQL query reports an error, retain the exact message; do not rerun older setup/seed scripts or reset the database. Applying 006 or 009 again is not supported. New installations should apply 001, 002, create/enroll staff as in README, then 004, 005, 006, 007, 008 and 009.
+If an update is missing, its page displays setup guidance. Existing POS and sales orders keep working. If a SQL query reports an error, retain the exact message; do not rerun older setup/seed scripts or reset the database. Applying 006 or 010 again is not supported. New installations should apply 001, 002, create/enroll staff as in README, then 004, 005, 006, 007, 008, 009 and 010.
 
 ## Purchase and receive
 
@@ -85,7 +85,7 @@ Overdue unreceived POs and unassigned incoming units are excluded from timely MR
 
 The Production page creates a planned order, issues its BOM components at the selected location, then completes it with good, scrapped and reworked quantities. Issuing a build checks and locks all component balances before deducting any stock, records component costs and movement rows, and moves the order to In Progress. The issued material value stays in WIP inventory until completion. Completion receives only good units into finished stock; the total component cost is allocated across good output. An all-scrap build has no finished receipt and records a production scrap expense. Scrap or rework requires a reason code and explanation. Cancellation is available only before issue.
 
-Migration 009 replaces the empty `public.mrp_firm_build_supply` view with issued work orders that are not yet completed:
+Migration 010 replaces the empty `public.mrp_firm_build_supply` view with issued work orders that are not yet completed:
 
 | Column | Type | Meaning |
 | --- | --- | --- |

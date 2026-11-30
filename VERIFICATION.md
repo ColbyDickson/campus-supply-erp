@@ -26,7 +26,7 @@ Use a fresh test Supabase project first. These operations change that project's 
 
 ## Before the final class demo
 
-Complete the remaining modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
+Complete the pending modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
 
 The instructor chooses the live scenarios. Practice with varied requests rather than one memorized path. Every teammate must present a feature, dress professionally, and explain how the ERP connects operations and finance. Keep tool documentation in the app current. Bring the physical barcode labels and working scanner.
 
@@ -58,18 +58,28 @@ After review, use a separate test Supabase project for these manual checks befor
 
 ## Purchasing / suppliers / MRP acceptance (006/007)
 
-Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production-owner view contract. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
+Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production supply explanation. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
 
-MRP's suggested Make rows do not execute builds. All five seeded BOMs are single-level; optional nested BOMs are rejected explicitly.
+MRP's suggested Make rows do not execute builds. Migration 010 makes issued production orders firm finished-item supply; all five seeded BOMs are single-level, and nested BOMs are rejected explicitly.
 
-## Production acceptance (009)
+## Inventory, returns and exchanges acceptance (009)
 
-- Apply migration 009 after 001–008. Confirm the Production page loads and other modules still work when production is not yet configured.
-- Create an order for a seeded BOM parent. Verify the component preview multiplies the BOM by planned quantity and the chosen location/date are saved.
-- Issue the order. Confirm every component is deducted once at its current location average cost and the material snapshot agrees with movement history. An insufficient component balance must roll back the whole issue. An issued build appears as firm finished-item supply in MRP until completed, and its component value remains in current inventory valuation as WIP.
-- Complete with good, scrap and rework quantities summing to the started quantity. Scrap/rework require a reason and note; invalid totals and missing reasons must fail. Confirm only good output enters stock and its average cost includes rolled-up component cost. Scrap cost is allocated across good units; an all-scrap order records an expense. Labor is outside this model.
-- Check planned orders can be cancelled without stock movement, but issued/completed work cannot be cancelled. Repeating issue/completion cannot duplicate component or finished-good movements.
-- Change the report dates and input quantities. Confirm order count, completed count, first-pass yield, scrap rate, component cost and average cycle time recompute from production records. Verify MRP no longer counts a completed build as open supply.
+See [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for the coordinator's migration order, exact accounting policy, retry behavior and nine-step live checklist. `npm test` includes local database cases for return limits, discounted partial/full/free refunds, tax/cost preservation, weighted restocking, quality write-off, exchange settlement/atomicity, retry deduplication, permissions, dated financial/trend effects, and stock-ledger reconciliation. It also checks prioritized/location-specific backorders, scheduled versus conditional supplier dates, overdue/cancelled/wrong-location incoming supply, and shortage changes after receipts, transfers, adjustments and returns. DOM tests exercise lookup, quality validation, exchange preview, a lost-response retry and missing-009 guidance.
 
-Automated database, UI and real Supabase acceptance checks still need an update for migration 009. The migration and browser flow have not been live-verified against the team's shared Supabase project or scanner hardware.
+No shared Supabase migrations were executed. Real Supabase Auth/API/Realtime, concurrent sessions, printed barcode hardware and actual money movement are not validated by the automated suite. Payments/refunds are simulated.
+
+Feature 009 was also checked in headless Chromium at desktop (1440 px) and mobile (390 px) widths using a fake Supabase transport: inventory/backorder display, quality-exchange inputs, refund estimate, submission and the saved settlement receipt. No page errors or viewport overflow remained. This is real-browser layout/interaction evidence with fake data; it does not establish live Supabase, real payments, Realtime or scanner behavior.
+
+At the capability 2/5 handoff, `npm test` passed **62 tests**, with zero failures/skips. This includes applying 009 to the six-month seeded dataset, proving pre-existing business records and financial report fields are preserved, and verifying exact allocation for every legacy receipt. The final `docs/` output is generated from the reviewed source.
+
+## Production acceptance (migration 010)
+
+- Apply `supabase/010_production.sql` after 009. Confirm the Production page and other modules load.
+- Create an order for a seeded BOM parent. Verify the component preview multiplies the BOM by planned quantity and the chosen location/date are stored.
+- Issue the order. Confirm each component is deducted once at its location's current average cost and the material snapshot agrees with movements. An insufficient component balance must roll back the entire issue. Issued material cost remains in current inventory value as WIP; the issued build appears as firm supply in MRP.
+- Complete with good, scrap and rework quantities totaling the started quantity. Scrap/rework need a reason and note; invalid totals and missing reasons must fail. Confirm only good output enters stock at rolled-up component cost. An all-scrap build records production expense without receiving finished goods.
+- Confirm planned orders can be cancelled without stock movement, but issued/completed orders cannot be cancelled. Repeating issue/completion cannot duplicate movements.
+- Change the date range and verify order count, completed count, first-pass yield, scrap rate, material cost and average cycle time recompute from stored production records. Confirm completed builds stop counting as open MRP supply and returns remain in P&L.
+
+Migration 010 and production flows have not been database-tested or live-verified in the shared Supabase project. No production checks are included in the existing 62-test claim above.
 

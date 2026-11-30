@@ -1,4 +1,4 @@
--- Apply once after migrations 001–008. Production is staff-only and preserves
+-- Apply once after migration 009. Production is staff-only and preserves
 -- both component issues and finished-good receipts in the inventory ledger.
 begin;
 
@@ -38,7 +38,7 @@ create table public.production_order_materials(
 alter table public.movements add column production_order_id uuid references public.production_orders(id);
 alter table public.movements drop constraint if exists movements_reason_check;
 alter table public.movements add constraint movements_reason_check check(reason in
-  ('OPENING','HISTORICAL_RECEIPT','SALE','TRANSFER_IN','TRANSFER_OUT','CYCLE_COUNT','DAMAGE','PO_RECEIPT','PRODUCTION_ISSUE','PRODUCTION_OUTPUT'));
+  ('OPENING','HISTORICAL_RECEIPT','SALE','TRANSFER_IN','TRANSFER_OUT','CYCLE_COUNT','DAMAGE','PO_RECEIPT','CUSTOMER_RETURN','RETURN_WRITE_OFF','PRODUCTION_ISSUE','PRODUCTION_OUTPUT'));
 create index movements_production_idx on public.movements(production_order_id) where production_order_id is not null;
 
 do $$ declare t text; begin
@@ -164,13 +164,18 @@ end $$;
 -- Keep issued material value in inventory as work in progress until output is
 -- received. An all-scrap order has no finished inventory and is an expense.
 create or replace function public.financial_report(p_from date,p_to date)
-returns jsonb language plpgsql security definer set search_path=public as $$
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_net numeric; v_cogs numeric; v_adjust numeric; v_scrap numeric; v_open numeric; v_close numeric; v_current numeric;
+  v_refund numeric; v_return_cost numeric; v_loss numeric; v_tax_refund numeric;
 begin
   if not is_staff() then raise exception 'Staff access required'; end if;
   if p_from is null or p_to is null or p_to<p_from then raise exception 'Choose a valid date range'; end if;
   select coalesce(sum(subtotal-discount),0),coalesce(sum(cogs),0) into v_net,v_cogs
     from sales where created_at>=p_from::timestamp at time zone 'UTC' and created_at<(p_to+1)::timestamp at time zone 'UTC';
+  select coalesce(sum(net_refund),0),coalesce(sum(cost_reversed),0),coalesce(sum(quality_loss),0),coalesce(sum(tax_refund),0)
+    into v_refund,v_return_cost,v_loss,v_tax_refund from customer_returns
+    where created_at>=p_from::timestamp at time zone 'UTC' and created_at<(p_to+1)::timestamp at time zone 'UTC';
+  v_net:=v_net-v_refund;v_cogs:=v_cogs-v_return_cost;
   select coalesce(-sum(quantity*unit_cost),0) into v_adjust from movements
     where reason in('CYCLE_COUNT','DAMAGE') and created_at>=p_from::timestamp at time zone 'UTC' and created_at<(p_to+1)::timestamp at time zone 'UTC';
   select coalesce(sum(material_cost),0) into v_scrap from production_orders
@@ -184,8 +189,8 @@ begin
     and (finished_at is null or finished_at>=(p_to+1)::timestamp at time zone 'UTC')),0);
   v_current:=v_current+coalesce((select sum(material_cost) from production_orders where status='In Progress'),0);
   return jsonb_build_object('net_sales',v_net,'cogs',v_cogs,'gross_profit',v_net-v_cogs,
-    'inventory_adjustment_expense',round(v_adjust,2),'production_scrap_expense',round(v_scrap,2),
-    'operating_profit',round(v_net-v_cogs-v_adjust-v_scrap,2),'opening_inventory',round(v_open,2),
+    'inventory_adjustment_expense',round(v_adjust,2),'return_writeoff_expense',v_loss,'production_scrap_expense',round(v_scrap,2),
+    'returns_net',v_refund,'returns_tax',v_tax_refund,'operating_profit',round(v_net-v_cogs-v_adjust-v_loss-v_scrap,2),'opening_inventory',round(v_open,2),
     'closing_inventory',round(v_close,2),'current_inventory',round(v_current,2),
     'turnover',case when(v_open+v_close)>0 then round(v_cogs/((v_open+v_close)/2),3) else null end);
 end $$;
