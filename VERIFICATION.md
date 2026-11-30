@@ -83,3 +83,6 @@ At the capability 2/5 handoff, `npm test` passed **62 tests**, with zero failure
 
 Migration 010 and production flows have not been database-tested or live-verified in the shared Supabase project. No production checks are included in the existing 62-test claim above.
 
+## Operating expense integration (011)
+
+Follow [EXPENSES_HANDOFF.md](EXPENSES_HANDOFF.md). Do not apply the superseded uploaded expense file numbered 009. Apply canonical 009 returns first, then 011 expenses. Preserve refunds, COGS reversals and return write-offs; test a $10 expense decreases only operating profit and voiding restores it while keeping the audit row. Review date filters, staff-only RPCs, missing-migration guidance and identical retries. If production 010 is applied later, reapply 011 and verify production WIP/scrap remains in the report. 011 is reapplicable without duplicating expense records. Customers must never see finance or write expenses. These checks extend the existing regression suite; run npm test for the current total.

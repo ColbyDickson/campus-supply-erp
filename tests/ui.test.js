@@ -41,9 +41,9 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
   const user={id:'44444444-4444-4444-8444-444444444444',email:'teammate@example.com',aud:'authenticated',role:'authenticated'};
   const supplier='55555555-5555-4555-8555-555555555555';
   const products=[{id:p,name:'Blue ballpoint pen',sku:'PEN',barcode:'CS00001',category:'Writing',supplier_id:supplier,price:1,standard_cost:0.35,reorder_point:5,lead_days:4,is_kit:false}];
-  const rows={products,suppliers:[{id:supplier,name:'Test writing supplier',email:'orders@example.com',phone:'801-555-0100',quoted_lead_days:4,payment_term_days:30}],purchase_orders:[],locations:[{id:l,name:'Storefront'},{id:other,name:'Stockroom'}],stock:[{product_id:p,location_id:l,quantity:10,average_cost:0.35},{product_id:p,location_id:other,quantity:5,average_cost:0.35}],customers:[{id:'77777777-7777-4777-8777-777777777777',name:'Test customer'}],sales_orders:[],settings:{tax_rate:0.0725,ordering_cost:25,annual_holding_rate:0.25},sales:[],movements:[]};
+  const rows={products,suppliers:[{id:supplier,name:'Test writing supplier',email:'orders@example.com',phone:'801-555-0100',quoted_lead_days:4,payment_term_days:30}],purchase_orders:[],locations:[{id:l,name:'Storefront'},{id:other,name:'Stockroom'}],stock:[{product_id:p,location_id:l,quantity:10,average_cost:0.35},{product_id:p,location_id:other,quantity:5,average_cost:0.35}],bom:[],customers:[{id:'77777777-7777-4777-8777-777777777777',name:'Test customer'}],sales_orders:[],settings:{tax_rate:0.0725,ordering_cost:25,annual_holding_rate:0.25},sales:[],movements:[]};
   let checkoutCalls=0, printed=0, orderCalls=0, orderRequest, failFulfill=true, orderUnavailable=false, planningUnavailable=false,reviewed=false;
-  const payments=[];
+  const payments=[];rows.operating_expenses=[];const expenseRequests=[];let expenseUnavailable=false;
   const mockPlan=()=>[{...products[0],safety_stock:2,review_days:7,daily_usage:3,annual_demand:1095,unit_cost:.35,holding_cost:.0875,ordering_cost:rows.settings.ordering_cost,holding_rate:rows.settings.annual_holding_rate,on_hand:rows.stock.reduce((n,x)=>n+x.quantity,0),incoming:0,inventory_position:13,reorder_point:14,eoq:791,suggested_quantity:791,order_by:'2026-11-25',last_reviewed:reviewed?new Date().toISOString():null,last_decision:reviewed?'Defer':null,review_due:'2026-11-30',history_from:'2026-05-23',history_through:'2026-11-22',history_days:184}];
   const mockBills=()=>rows.purchase_orders.flatMap(po=>po.purchase_lines.flatMap(line=>line.purchase_receipts.map(r=>({...r,po_id:po.id,source:'manual',product:products[0].name,unit_cost:line.unit_cost,amount:r.quantity*line.unit_cost,paid:payments.filter(x=>x.id===r.id).reduce((n,x)=>n+x.amount,0),outstanding:r.quantity*line.unit_cost-payments.filter(x=>x.id===r.id).reduce((n,x)=>n+x.amount,0),payments:payments.filter(x=>x.id===r.id)}))));
   w.print=()=>{printed++;};
@@ -59,7 +59,14 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
       result={access_token:`${btoa('{}')}.${btoa(JSON.stringify(payload))}.signature`,refresh_token:'test-refresh',expires_in:3600,token_type:'bearer',user};
     }else if(path==='/auth/v1/user')result={user};
     else if(path.endsWith('/rpc/is_staff'))result=true;
-    else if(path.endsWith('/rpc/financial_report'))result={net_sales:20,cogs:7,gross_profit:13,operating_profit:13,inventory_adjustment_expense:0,current_inventory:5.25,opening_inventory:10,closing_inventory:5.25,turnover:0.918};
+    else if(path.endsWith('/rpc/financial_report')){const overhead=rows.operating_expenses.filter(r=>!r.voided_at).reduce((n,r)=>n+r.amount,0);result={net_sales:20,cogs:7,gross_profit:13,operating_profit:13-overhead,operating_expenses:overhead,inventory_adjustment_expense:0,current_inventory:5.25,opening_inventory:10,closing_inventory:5.25,turnover:0.918};}
+    else if(path.endsWith('/rpc/record_operating_expense')){
+      expenseRequests.push(data);
+      if(!rows.operating_expenses.some(r=>r.id===data.p_id)){
+        rows.operating_expenses.push({id:data.p_id,incurred_on:data.p_incurred_on,category:data.p_category,description:data.p_description,amount:data.p_amount,reference:data.p_reference,created_by:user.id,created_at:new Date().toISOString(),voided_at:null});
+        return new w.Response(JSON.stringify({message:'Simulated lost expense response'}),{status:503,headers:{'content-type':'application/json'}});
+      }result=data.p_id;
+    }else if(path.endsWith('/rpc/void_operating_expense')){Object.assign(rows.operating_expenses.find(r=>r.id===data.p_id),{voided_at:new Date().toISOString(),voided_by:user.id,void_reason:data.p_reason});result=null;}
     else if(path.endsWith('/rpc/sales_summary'))result={receipt_count:2,daily_sales:[{day:'2026-11-08',revenue:20}],top_items:[{name:'Blue ballpoint pen',sku:'PEN',units:20,sales:20}]};
     else if(path.endsWith('/rpc/inventory_availability'))result={rows:[],backorders:[]};
     else if(path.endsWith('/rpc/replenishment_plan'))result=mockPlan();
@@ -101,6 +108,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     }else if(path.endsWith('/rpc/adjust_stock')){rows.stock[0].quantity+=data.p_delta;result=null;}
     else if(path.endsWith('/rpc/transfer_stock')){rows.stock[0].quantity-=data.p_quantity;rows.stock[1].quantity+=data.p_quantity;result=null;}
     else if(path.startsWith('/rest/v1/')){
+      if(path.endsWith('/operating_expenses')&&expenseUnavailable)return new w.Response(JSON.stringify({message:'Expense migration not applied'}),{status:404,headers:{'content-type':'application/json'}});
       if(path.endsWith('/sales_orders')&&orderUnavailable)return new w.Response(JSON.stringify({message:'Sales orders table not found'}),{status:404,headers:{'content-type':'application/json'}});
       result=rows[path.split('/').pop()];
       if(path.endsWith('/sales')&&url.searchParams.has('id'))result=rows.sales[0];
@@ -131,8 +139,15 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     w.document.querySelector('[name="note"]').value='Move to stockroom';submit(w,'#inventory-form');
     await waitFor(()=>!w.document.querySelector('#modal').open&&w.document.querySelector('.stock-number')?.textContent==='6');assert.equal(rows.stock[0].quantity,6);assert.equal(rows.stock[1].quantity,7);
     click(w,'labels');await waitFor(()=>w.document.querySelector('[data-barcode] rect'));click(w,'print-labels');assert.equal(printed,2);click(w,'close');
-    click(w,'nav:reports');assert.match(w.document.querySelector('h1').textContent,/Financial reports/);
+    click(w,'nav:reports');await waitFor(()=>w.document.querySelector('[data-act="ex-new"]'));assert.match(w.document.querySelector('h1').textContent,/Financial reports/);
     assert.match(w.document.querySelector('.pnl').textContent,/\$13\.00/);
+    click(w,'ex-new');w.document.querySelector('#expense-form [name="description"]').value='Electricity test';w.document.querySelector('#expense-form [name="amount"]').value='10';submit(w,'#expense-form');
+    await waitFor(()=>w.document.querySelector('#notice').textContent.includes('Simulated lost expense response'));assert.ok(w.localStorage.getItem(`campus-pending-expense:${user.id}`));
+    click(w,'ex-retry');await waitFor(()=>w.document.querySelector('[data-act^="ex-void:"]'));assert.equal(rows.operating_expenses.length,1);assert.deepEqual(expenseRequests[0],expenseRequests[1]);
+    assert.equal(w.localStorage.getItem(`campus-pending-expense:${user.id}`),null);assert.match(w.document.querySelector('.pnl>div:last-child').textContent,/\$3\.00/);
+    click(w,`ex-void:${rows.operating_expenses[0].id}`);w.document.querySelector('#expense-void-form [name="reason"]').value='Correct test entry';submit(w,'#expense-void-form');
+    await waitFor(()=>w.document.querySelector('.expense-panel').textContent.includes('Voided'));assert.match(w.document.querySelector('.pnl>div:last-child').textContent,/\$13\.00/);
+    expenseUnavailable=true;click(w,'refresh');await waitFor(()=>w.document.querySelector('.expense-panel').textContent.includes('011_financial_reporting_expenses.sql'));expenseUnavailable=false;
     click(w,'nav:purchasing');await waitFor(()=>w.document.querySelector('[data-act="new-po"]'));
     click(w,'new-po');w.document.querySelector(`[name="qty-${p}"]`).value='2';submit(w,'#po-form');
     await waitFor(()=>w.document.querySelector('[data-act^="sp-dispatch:"]'));
@@ -174,7 +189,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     await waitFor(()=>w.document.querySelector('#modal').textContent.includes('Status: Closed'));assert.equal(rows.stock[0].quantity,6);click(w,'close');
     orderUnavailable=true;click(w,'refresh');await waitFor(()=>w.document.querySelector('.page').textContent.includes('005_sales_orders.sql'));
     click(w,'nav:checkout');assert.ok(w.document.querySelector('#sale-form'));
-    click(w,'nav:guide');assert.match(w.document.querySelector('.page').textContent,/To build/);
+    click(w,'nav:guide');assert.match(w.document.querySelector('.page').textContent,/Implemented · migration 010/);
     planningUnavailable=true;click(w,'nav:mrp');await waitFor(()=>w.document.querySelector('.page').textContent.includes('006_supplier_planning_mrp.sql'));click(w,'nav:checkout');assert.ok(w.document.querySelector('#sale-form'));
   }catch(error){
     console.error('UI failure notice:',w.document.querySelector('#notice')?.textContent);
@@ -190,7 +205,7 @@ test('inventory availability and returns UI validate quality, retain uncertain e
   const now=new Date().toISOString(),product={id:p,name:'Pen <script>',sku:'PEN',barcode:'CS00001',price:3,standard_cost:1,reorder_point:5,lead_days:4,category:'Writing'};
   const original={id:sale,location_id:loc,created_at:now,subtotal:6,discount:1,tax:.36,total:5.36,cogs:2,sale_lines:[{quantity:2,unit_price:3,products:product}]};
   const receipt={...original,lines:[{id:lineId,product_id:p,name:product.name,sku:'PEN',quantity:2,returned:0,remaining:2,net_amount:5,tax_amount:.36}]};
-  const rows={products:[product],locations:[{id:loc,name:'Storefront'}],stock:[{product_id:p,location_id:loc,quantity:8,average_cost:1}],settings:{tax_rate:.0725},customers:[],sales:[original],movements:[],customer_returns:[]};
+  const rows={products:[product],locations:[{id:loc,name:'Storefront'}],stock:[{product_id:p,location_id:loc,quantity:8,average_cost:1}],bom:[],settings:{tax_rate:.0725},customers:[],sales:[original],movements:[],customer_returns:[]};
   let savedRequest,calls=0,printed=0,unavailable=false;
   w.print=()=>printed++;
   class NoNetworkWebSocket {static OPEN=1;static CLOSED=3;constructor(){this.readyState=0;}addEventListener(){}removeEventListener(){}send(){}close(){this.readyState=3;}}
