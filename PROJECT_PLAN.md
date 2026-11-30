@@ -44,3 +44,7 @@ Replace person numbers with actual names. Owners review and explain their featur
 A feature is complete when its database transaction, UI, permissions, report effect and failure handling all work. Do not mark a capability complete merely because its page exists. Do not use static dashboard metrics or fixed supplier ratings. Keep atomic writes on the server, snapshot financial facts, and test failed/duplicate/retried operations.
 
 Use the assignment's full text as the authoritative checklist. This plan summarizes it; it does not replace any requirement.
+
+## Capability 2 and 5 publication handoff
+
+Inventory backorders/availability and receipt-linked returns/exchanges are built and included in the website publication. The in-app Project guide now includes coordinator setup and a simple live verification checklist. Local validation passed 62 automated tests plus Chromium desktop/phone checks with test data. Confirm migration 009 after 008 before claiming connected functionality is live; shared Supabase execution, simultaneous users and physical barcode/printing acceptance remain team responsibilities. See INVENTORY_RETURNS_GUIDE.md for the complete handoff.
