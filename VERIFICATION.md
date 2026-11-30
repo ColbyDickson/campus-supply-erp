@@ -20,13 +20,13 @@ Use a fresh test Supabase project first. These operations change that project's 
 - Try a checkout retry after a simulated lost response. Retry the same pending request; it should show the original receipt and deduct stock once. The UI preserves the pending checkout ID in browser storage. Stock adjustments/transfers do not yet have persisted idempotency keys: if a response is lost, check activity before resubmitting rather than blindly repeating.
 - Transfer stock between two locations with different average costs. Check total units and value before/after and the destination weighted average. Sub-cent average-cost rounding may occur; displayed totals should reconcile to the cent.
 - Record damage and a cycle-count correction with clear explanations. Damage must remove stock. Confirm the movement, financial adjustment expense and period boundaries. Changing inventory is not a substitute for purchasing/receiving.
-- Print all labels at 100% scale on paper. Attach labels to physical supplies. Test the real USB scanner (configured to append Enter) in Checkout and Inventory search. A valid unknown code must show an error; repeated scans add units up to available stock. Barcode images existing on screen is not sufficient evidence.
+- Print all labels at 100% scale on paper. Attach labels to physical supplies. Test the real USB scanner (configured to append Enter) in Checkout, Inventory search, and a PO receive dialog. A valid unknown code must show an error; repeated scans add units up to available stock. Barcode images existing on screen is not sufficient evidence.
 - Print a receipt and inspect item names, quantities, prices, discount and tax. Test mobile and desktop navigation, sign-out, dialogs, keyboard focus and printing in the browsers you will actually use.
 - Reports use UTC dates; individual timestamps use local display time. Near midnight, select the correct UTC report date. Check that the chart, P&L and product totals derive from all matching stored rows, including histories longer than Supabase's default 1000-row REST limit (aggregation runs in SQL).
 
 ## Before the final class demo
 
-Complete the pending modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
+Complete the remaining modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
 
 The instructor chooses the live scenarios. Practice with varied requests rather than one memorized path. Every teammate must present a feature, dress professionally, and explain how the ERP connects operations and finance. Keep tool documentation in the app current. Bring the physical barcode labels and working scanner.
 
@@ -60,4 +60,16 @@ After review, use a separate test Supabase project for these manual checks befor
 
 Follow [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md), including its worked 10-kit example and production-owner view contract. Apply 006 once after 005; then 007. Confirm history import does not change inventory quantity/value or P&L. Test new PO drafts, user-controlled email/print handoff, recorded dispatch, original promises versus revised ETA, location-specific partial receiving, bills and partial/full payments, computed scorecards, settings-driven EOQ, saved periodic reviews and MRP shortages changing with demand/supply timing. UI tests now exercise these forms with a fake transport; the PostgreSQL tests execute actual 006/007 SQL. Run npm test for the current total. Live API, real browser/printing, hardware, email delivery and simultaneous-session tests remain manual.
 
-Migration 006's empty firm-build supply adapter truthfully reports zero scheduled production output until the production owner connects issued work orders. MRP's suggested Make rows do not execute builds. All five seeded BOMs are single-level; optional nested BOMs are rejected explicitly.
+MRP's suggested Make rows do not execute builds. All five seeded BOMs are single-level; optional nested BOMs are rejected explicitly.
+
+## Production acceptance (009)
+
+- Apply migration 009 after 001–008. Confirm the Production page loads and other modules still work when production is not yet configured.
+- Create an order for a seeded BOM parent. Verify the component preview multiplies the BOM by planned quantity and the chosen location/date are saved.
+- Issue the order. Confirm every component is deducted once at its current location average cost and the material snapshot agrees with movement history. An insufficient component balance must roll back the whole issue. An issued build appears as firm finished-item supply in MRP until completed.
+- Complete with good, scrap and rework quantities summing to the started quantity. Scrap/rework require a reason and note; invalid totals and missing reasons must fail. Confirm only good output enters stock and its average cost includes rolled-up component cost. The cost of scrap is allocated across good output; labor is outside this model.
+- Check planned orders can be cancelled without stock movement, but issued/completed work cannot be cancelled. Repeating issue/completion cannot duplicate component or finished-good movements.
+- Change the report dates and input quantities. Confirm order count, completed count, first-pass yield, scrap rate, component cost and average cycle time recompute from production records. Verify MRP no longer counts a completed build as open supply.
+
+Automated database, UI and real Supabase acceptance checks still need an update for migration 009. The migration and browser flow have not been live-verified against the team's shared Supabase project or scanner hardware.
+

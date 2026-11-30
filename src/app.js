@@ -5,11 +5,12 @@ import './style.css';
 import { salesOrdersModule } from './sales-orders.js';
 import { supplierPlanningModule } from './supplier-planning.js';
 import { customerPortalModule } from './customer-portal.js';
+import { productionModule } from './production.js';
 
 const root = document.querySelector('#app');
 const modal = document.querySelector('#modal');
 const S = {
-  client: null, session: null, nav: 'dashboard', products: [], locations: [], stock: [], customers: [],
+  client: null, session: null, nav: 'dashboard', products: [], locations: [], stock: [], bom: [], customers: [],
   sales: [], movements: [], suppliers: [], purchases: [], purchaseError: '', settings: {}, cart: [], discount: 0, location: '', query: '', posQuery: '',
   from: monthStart(), to: utcDay(), report: {}, summary: {}, supplierReport: [], replenishment: [], reportPeriod: 'day',
   pending: null, busy: false, refreshing: false, role: '', customerAuthMode: 'login', authContext: 'staff',
@@ -32,6 +33,7 @@ const formatTime = value => new Date(value).toLocaleString('en-US', { month: 'sh
 const salesOrders = salesOrdersModule({ S, modal, button, options, locationName, load, render, notify });
 const supplierPlanning = supplierPlanningModule({ S, modal, button, options, locationName, load, render, notify });
 const customerPortal = customerPortalModule({ S, button, notify, render: renderCustomer });
+const production = productionModule({ S, modal, button, options, locationName, load, render, notify });
 const pendingKey = () => `campus-pending-sale:${S.session.user.id}`;
 function notify(message, error = false) {
   const n = document.querySelector('#notice');
@@ -82,7 +84,7 @@ function stopSync() {
 }
 async function startSession(session) {
   S.session = session;
-  S.nav='dashboard';S.cart=[];S.discount=0;S.customer='';S.pending=null;S.role='';salesOrders.reset(); supplierPlanning.reset();
+  S.nav='dashboard';S.cart=[];S.discount=0;S.customer='';S.pending=null;S.role='';salesOrders.reset(); supplierPlanning.reset();production.reset();
   root.innerHTML = '<main class="loading"><span class="spinner"></span><p>Opening your workspace…</p></main>';
   try {
     const { data, error } = await S.client.rpc('is_staff');
@@ -121,6 +123,7 @@ async function load() {
     ['products',S.client.from('products').select('*').order('name')],
     ['locations',S.client.from('locations').select('*').order('name')],
     ['stock',S.client.from('stock').select('*')],
+    ['bom',S.client.from('bom').select('*')],
     ['customers',S.client.from('customers').select('*').order('name')],
     ['settings',S.client.from('settings').select('*').single()],
     ['sales',S.client.from('sales').select('*').order('created_at',{ ascending:false }).limit(12)],
@@ -142,18 +145,18 @@ async function refresh(force = false) {
   if (!S.session || S.refreshing || S.busy) return;
   if (!force && (modal.open || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))) return;
   S.refreshing = true;
-  try { if(S.role==='customer'){await customerPortal.load();renderCustomer();return;} await load(); if(['purchasing','mrp'].includes(S.nav))await supplierPlanning.refresh(); if(S.nav==='orders')await salesOrders.refresh(); render(); } catch(error) { showError(new Error(`Refresh failed. ${error.message}`)); }
+  try { if(S.role==='customer'){await customerPortal.load();renderCustomer();return;} await load(); if(['purchasing','mrp'].includes(S.nav))await supplierPlanning.refresh(); if(S.nav==='orders')await salesOrders.refresh();if(S.nav==='production')await production.refresh(); render(); } catch(error) { showError(new Error(`Refresh failed. ${error.message}`)); }
   finally { S.refreshing=false; }
 }
 function renderCustomer(){ if(S.role==='customer'&&S.session)root.innerHTML=customerPortal.view(); }
 function render() {
-  const titles = { dashboard:['Business overview','Your operations, in one place.'],inventory:['Inventory','Know what’s on hand. Keep it moving.'],checkout:['Point of sale','A smooth checkout. Connected to your stock.'],orders:['Sales orders','Record customer demand. Fulfill once. Follow the receipt.'],purchasing:['Purchasing','Suppliers, orders, payments and replenishment.'],mrp:['MRP','Plan materials from confirmed customer demand.'],reports:['Financial reports','Follow the numbers back to the business.'],guide:['Project guide','Build it. Verify it. Explain it.'] };
+  const titles = { dashboard:['Business overview','Your operations, in one place.'],inventory:['Inventory','Know what’s on hand. Keep it moving.'],checkout:['Point of sale','A smooth checkout. Connected to your stock.'],orders:['Sales orders','Record customer demand. Fulfill once. Follow the receipt.'],production:['Production','Build kits from their components. Track quality and cost.'],purchasing:['Purchasing','Suppliers, orders, payments and replenishment.'],mrp:['MRP','Plan materials from confirmed customer demand.'],reports:['Financial reports','Follow the numbers back to the business.'],guide:['Project guide','Build it. Verify it. Explain it.'] };
   root.innerHTML = `<div class="app-shell"><aside class="sidebar"><div class="brand">${icon('inventory')}<span>campus<span class="brand-light">supply.</span></span></div>
     <div class="workspace-tag">CAMPUS SUPPLY CO. <span>ERP</span></div><nav aria-label="Main navigation">${Object.keys(titles).map(key=>button(`${icon(key)}<span>${key==='dashboard'?'Overview':key==='checkout'?'Checkout':key==='guide'?'Project guide':titles[key][0]}</span>`,`nav:${key}`,S.nav===key?'active':'',S.nav===key?'aria-current="page"':'')).join('')}</nav>
     <div class="sidebar-bottom"><span class="avatar">${e(S.session.user.email?.[0]?.toUpperCase() || 'C')}</span><div><strong>Team workspace</strong><small>${e(S.session.user.email)}</small></div>${button('↪','logout','icon-button','aria-label="Sign out"')}</div></aside>
     <main class="main"><header class="topbar"><span>WORKSPACE <span class="slash">/</span> ${e(titles[S.nav][0])}</span><div class="sync"><span class="sync-dot"></span>Checked ${S.updated?.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}) || '—'}${button('↻','refresh','icon-button','aria-label="Refresh data"')}${button('Sign out','logout','text-button mobile-signout')}</div></header>
     <div class="page"><div class="page-heading"><div><p class="eyebrow">CAMPUS SUPPLY CO.</p><h1>${titles[S.nav][0]}</h1><p>${titles[S.nav][1]}</p></div>${['inventory','checkout'].includes(S.nav)?`<label class="location-picker">WORKING LOCATION<select id="location" ${S.pending?'disabled':''}>${options(S.locations,S.location)}</select></label>`:S.nav==='dashboard'?button('＋ New sale','nav:checkout','primary'):''}</div>
-    ${S.nav==='dashboard'?dashboard():S.nav==='inventory'?inventory():S.nav==='checkout'?checkoutView():S.nav==='purchasing'?supplierPlanning.view():S.nav==='mrp'?supplierPlanning.mrpView():S.nav==='orders'?salesOrders.view():S.nav==='reports'?reports():guide()}</div>
+    ${S.nav==='dashboard'?dashboard():S.nav==='inventory'?inventory():S.nav==='checkout'?checkoutView():S.nav==='production'?production.view():S.nav==='purchasing'?supplierPlanning.view():S.nav==='mrp'?supplierPlanning.mrpView():S.nav==='orders'?salesOrders.view():S.nav==='reports'?reports():guide()}</div>
     <footer>Campus Supply Co. · Class ERP foundation <span>All report dates use UTC · Sample company, fictional data</span></footer></main></div>`;
 }
 const metric = (label,value,description,accent='') => `<article class="metric ${accent}"><span>${label}</span><strong>${value}</strong><small>${description}</small></article>`;
@@ -183,14 +186,14 @@ function dashboard() {
     <div class="dashboard-grid"><section class="panel"><div class="panel-heading"><div><h2>Sales at a glance</h2><p>Actual receipts, grouped by day.</p></div><span class="badge">${e(S.from.slice(0,7))}</span></div>${chart()}</section>
     <section class="panel"><div class="panel-heading"><div><h2>Across your locations</h2><p>Current inventory value</p></div></div><div class="locations-list">${S.locations.map((l,i)=>{const rows=S.stock.filter(s=>s.location_id===l.id);return `<div class="location-card"><span class="location-number">0${i+1}</span><div><strong>${e(l.name)}</strong><small>${rows.reduce((n,s)=>n+s.quantity,0)} units on hand</small></div><strong>${money(rows.reduce((n,s)=>n+s.quantity*Number(s.average_cost),0))}</strong></div>`;}).join('')}</div>${button('Manage inventory →','nav:inventory','text-button')}</section></div>
     <section class="panel"><div class="panel-heading"><div><h2>Recent sales</h2><p>Every checkout connects inventory and financial reporting.</p></div>${button('Open checkout →','nav:checkout','text-button')}</div>${salesTable()}</section>
-    <div class="foundation-note"><span>IN PROGRESS</span><p>This is the working foundation. Production and returns remain to be built. Purchasing, MRP, reports and customer ordering need live acceptance checks.</p>${button('View project checklist →','nav:guide','text-button')}</div>`;
+    <div class="foundation-note"><span>IN PROGRESS</span><p>Production is connected to inventory and MRP. Returns and exchanges remain to be built; all modules still need live acceptance checks.</p>${button('View project checklist →','nav:guide','text-button')}</div>`;
 }
 function salesTable() {
   return `<div class="table-wrap"><table><thead><tr><th>RECEIPT</th><th>DATE</th><th>LOCATION</th><th>NET SALES</th><th>TOTAL WITH TAX</th><th></th></tr></thead><tbody>${S.sales.map(s=>`<tr><td><span class="mono">${e(s.id.slice(0,8).toUpperCase())}</span></td><td>${formatTime(s.created_at)}</td><td>${e(locationName(s.location_id))}</td><td>${money(Number(s.subtotal)-Number(s.discount))}</td><td><strong>${money(s.total)}</strong></td><td>${button('Receipt',`receipt:${s.id}`,'small-button')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No sales yet.</td></tr>'}</tbody></table></div>`;
 }
 function inventory() {
   const q=S.query.trim().toLowerCase(), items=S.products.filter(p=>`${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(q));
-  return `<section class="panel"><div class="toolbar"><div class="search"><span>⌕</span><input id="inventory-search" placeholder="Search items, SKU, or scan a barcode…" value="${e(S.query)}" aria-label="Search inventory"></div>${button('Print barcode labels','labels','secondary')}</div>
+  return `<section class="panel"><div class="toolbar"><div class="search"><span>⌕</span><input id="inventory-search" placeholder="Search items, SKU, or scan a barcode…" value="${e(S.query)}" aria-label="Search inventory" autofocus></div>${button('Print barcode labels','labels','secondary')}</div>
     <p class="table-caption">${items.length} items · ${e(locationName(S.location))} · Reorder points apply to company-wide stock. Scan then press Enter to adjust an exact match.</p>
     <div class="table-wrap"><table><thead><tr><th>ITEM / SKU</th><th>BARCODE</th><th>ON HAND</th><th>AVG. COST</th><th>PRICE</th><th>REORDER POINT</th><th>LEAD TIME</th><th>ACTIONS</th></tr></thead><tbody>${items.map(p=>{const s=stockAt(p.id),all=S.stock.filter(x=>x.product_id===p.id).reduce((n,x)=>n+x.quantity,0);return `<tr><td><div class="item-name"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'K':'S'}</span><div><strong>${e(p.name)}</strong><small>${e(p.sku)} · ${e(p.category)}</small></div></div></td><td class="mono">${e(p.barcode)}</td><td><span class="stock-number">${s.quantity}</span>${all<=p.reorder_point?'<span class="badge warning">Low overall</span>':''}</td><td>${money(s.average_cost)}</td><td>${money(p.price)}</td><td>${p.reorder_point}</td><td>${p.lead_days} days</td><td><div class="row-actions">${button('Adjust',`adjust:${p.id}`,'small-button')}${button('Transfer',`transfer:${p.id}`,'small-button')}</div></td></tr>`;}).join('') || '<tr><td colspan="8" class="empty">No matching items.</td></tr>'}</tbody></table></div></section>
     <section class="panel"><div class="panel-heading"><div><h2>Inventory activity</h2><p>Latest 30 movements · quantities, reasons, and explanations.</p></div></div><div class="table-wrap"><table><thead><tr><th>WHEN</th><th>ITEM</th><th>LOCATION</th><th>CHANGE</th><th>REASON</th><th>NOTE</th></tr></thead><tbody>${S.movements.map(m=>`<tr><td>${formatTime(m.created_at)}</td><td>${e(product(m.product_id)?.name)}</td><td>${e(locationName(m.location_id))}</td><td class="${m.quantity>0?'positive':'negative'}">${m.quantity>0?'+':''}${m.quantity}</td><td><span class="badge">${e(m.reason.replaceAll('_',' '))}</span></td><td>${e(m.note)}</td></tr>`).join('')}</tbody></table></div></section>`;
@@ -198,7 +201,7 @@ function inventory() {
 function checkoutView() {
   const q=S.posQuery.toLowerCase(), items=S.products.filter(p=>`${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(q));
   const totals=cartTotals(S.cart,S.products,S.discount,S.settings.tax_rate);
-  return `${S.pending?'<div class="pending-note">This checkout is awaiting confirmation. Retry the same request to check its result safely; it will not charge inventory twice.</div>':''}<div class="checkout-grid"><section class="panel catalog"><div class="search"><span>⌕</span><input id="pos-search" placeholder="Scan barcode + Enter, or search products…" value="${e(S.posQuery)}" aria-label="Scan or search products" ${S.pending?'disabled':''}></div><p class="hint">A USB barcode scanner works like a keyboard. Print labels from Inventory.</p><div class="product-grid">${items.map(p=>{const s=stockAt(p.id);return `<button class="product-card" data-act="add:${p.id}" ${!s.quantity||S.pending?'disabled':''}><div class="product-card-top"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'KIT':'SUP'}</span><span>${s.quantity} available</span></div><strong>${e(p.name)}</strong><small>${e(p.sku)}</small><div class="product-price">${money(p.price)}<span>＋</span></div></button>`;}).join('') || '<p class="empty">No matching products.</p>'}</div></section>
+  return `${S.pending?'<div class="pending-note">This checkout is awaiting confirmation. Retry the same request to check its result safely; it will not charge inventory twice.</div>':''}<div class="checkout-grid"><section class="panel catalog"><div class="search"><span>⌕</span><input id="pos-search" placeholder="Scan barcode + Enter, or search products…" value="${e(S.posQuery)}" aria-label="Scan or search products" ${S.pending?'disabled':''} autofocus></div><p class="hint">A USB barcode scanner works like a keyboard. Print labels from Inventory.</p><div class="product-grid">${items.map(p=>{const s=stockAt(p.id);return `<button class="product-card" data-act="add:${p.id}" ${!s.quantity||S.pending?'disabled':''}><div class="product-card-top"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'KIT':'SUP'}</span><span>${s.quantity} available</span></div><strong>${e(p.name)}</strong><small>${e(p.sku)}</small><div class="product-price">${money(p.price)}<span>＋</span></div></button>`;}).join('') || '<p class="empty">No matching products.</p>'}</div></section>
     <section class="panel sale-panel"><div class="panel-heading"><div><h2>Current sale</h2><p>${e(locationName(S.location))}</p></div><span class="badge">${S.cart.reduce((n,l)=>n+l.quantity,0)} units</span></div>
     <form id="sale-form"><fieldset ${S.pending?'disabled':''}><label>Customer<select id="customer"><option value="">Walk-in customer</option>${options(S.customers,S.customer)}</select></label><div class="cart-lines">${S.cart.map(l=>{const p=product(l.product_id);return `<div class="cart-line"><div><strong>${e(p.name)}</strong><small>${money(p.price)} each · ${stockAt(p.id).quantity} available</small></div><div class="quantity-control">${button('−',`qty:${p.id}:-1`,'','type="button" aria-label="Reduce quantity"')}<span>${l.quantity}</span>${button('＋',`qty:${p.id}:1`,'','type="button" aria-label="Increase quantity"')}</div><strong>${money(Number(p.price)*l.quantity)}</strong></div>`;}).join('') || '<div class="empty-cart">'+icon('checkout')+'<strong>Ready when you are.</strong><p>Scan a barcode or choose an item to start a sale.</p></div>'}</div><label>Discount amount ($)<input id="discount" type="number" min="0" max="${totals.subtotal}" step="0.01" value="${S.discount}"></label></fieldset>
     <div class="totals"><div><span>Subtotal</span><span>${money(totals.subtotal)}</span></div><div><span>Discount</span><span>−${money(S.discount)}</span></div><div><span>Tax (${(Number(S.settings.tax_rate)*100).toFixed(2)}%)</span><span>${money(totals.tax)}</span></div><div class="grand-total"><span>Total</span><span>${money(totals.total)}</span></div></div>
@@ -221,7 +224,7 @@ function reports() {
     <section class="panel"><div class="panel-heading"><div><h2>How the calculations connect</h2><p>These results are computed from the records in the database.</p></div></div><div class="formula-grid"><div><strong>Net sales</strong><p>Stored sale subtotals − discounts. Tax is excluded.</p></div><div><strong>Inventory value</strong><p>Quantity on hand × weighted average unit cost, added across locations.</p></div><div><strong>Inventory turnover</strong><p>Period COGS ÷ average of opening and closing inventory values, reconstructed from movement history.</p><small>Opening ${money(S.report.opening_inventory)} · Closing ${money(S.report.closing_inventory)}</small></div></div></section>`;
 }
 function guide() {
-  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Partly ready','Three locations, quantities, transfers and reason-coded adjustments. Backorders and availability dates remain.'],['3','Barcodes','Hardware check needed','Code 128 labels and keyboard/USB scan-to-add and scan-to-adjust. Verify printed labels with your actual scanner.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','To build','Original-sale links, refund limits, quality dispositions, revenue and cost reversals.'],['6','Production','To build','BOMs are seeded; issue/build/scrap, cost rollup, timestamps and metrics remain.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Production must connect its firm-supply adapter.'],['9','Financial reporting','Partly ready','P&L for implemented events, weighted inventory valuation, and period inventory turnover. Extend for later modules.'],['10','Manager reporting','Implemented · verify live','Daily/weekly sales, top items, low-stock order suggestions and dates, inventory by location, and supplier performance. Production reports remain.'],['11','Customer portal','Implemented in code · migration 008','Customer sign-in, location availability, pickup-order requests, and customer-only order history. Verify email sign-up and permissions in the shared Supabase project.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
+  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Partly ready','Three locations, quantities, transfers and reason-coded adjustments. Backorders and availability dates remain.'],['3','Barcodes','Working · hardware check','Code 128 labels and USB/keyboard scan-to-add, scan-to-adjust, and scan-to-receive. Test printed labels with the scanner you will bring to the demo.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','To build','Original-sale links, refund limits, quality dispositions, revenue and cost reversals.'],['6','Production','Implemented · migration 009','Issue BOM components, complete good/scrap/rework quantities, roll up component cost, and report yield, scrap, cost, and cycle time over a date range. Apply migration 009 after 001–008.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Issued production is firm build supply through migration 009.'],['9','Financial reporting','Partly ready','P&L for implemented events, weighted inventory valuation, and period inventory turnover. Returns and full general ledger remain.'],['10','Manager reporting','Implemented · verify live','Daily/weekly sales, top items, low-stock order suggestions and dates, inventory by location, supplier performance, and production reports.'],['11','Customer portal','Implemented in code · migration 008','Customer sign-in, location availability, pickup-order requests, and customer-only order history. Verify email sign-up and permissions in the shared Supabase project.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
   return `<section class="panel guide-intro"><p class="eyebrow">TEAM IMPLEMENTATION</p><h2>A working foundation, with a clear path forward.</h2><p>This starter is not the finished assignment. Before the live demo, complete and verify all twelve capabilities. Every teammate should be able to explain how a sale, a build, and a purchase affect the rest of the system.</p></section><section class="panel"><div class="panel-heading"><h2>Assignment checklist</h2></div><div class="table-wrap"><table><thead><tr><th>#</th><th>CAPABILITY</th><th>STATUS</th><th>DETAILS</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td><strong>${r[1]}</strong></td><td><span class="badge ${r[2]==='To build'?'warning':''}">${r[2]}</span></td><td>${r[3]}</td></tr>`).join('')}</tbody></table></div></section>
     <section class="panel"><div class="panel-heading"><h2>Tools & architecture</h2></div><div class="formula-grid"><div><strong>Code & hosting</strong><p>JavaScript, Vite, GitHub and GitHub Pages. AI coding assistance: OpenAI Codex in ChatGPT.</p></div><div><strong>Shared data & identity</strong><p>Supabase PostgreSQL, Supabase Auth, row-level security and transactional database functions.</p></div><div><strong>Checks</strong><p>Node’s test runner and PGlite (PostgreSQL) check seeded data, transactions, valuation and access rules. Real Supabase and physical barcode checks are still required.</p></div></div></section>`;
 }
@@ -284,7 +287,7 @@ function showLabels() {
 async function handleAction(target) {
   const [action,id,arg]=target.dataset.act.split(':');
   if(S.busy&&action!=='close')return;
-  if(action==='nav'){S.nav=id;if(['purchasing','mrp'].includes(id))await supplierPlanning.refresh();if(id==='orders')await salesOrders.refresh();render();}
+  if(action==='nav'){S.nav=id;if(['purchasing','mrp'].includes(id))await supplierPlanning.refresh();if(id==='orders')await salesOrders.refresh();if(id==='production')await production.refresh();render();}
   else if(action==='report-period'){S.reportPeriod=id;render();}
   else if(action==='customer-access')customerAccessScreen('login');
   else if(action==='customer-login')customerAccessScreen('login');
@@ -292,6 +295,7 @@ async function handleAction(target) {
   else if(action==='staff-login')loginScreen();
   else if(action.startsWith('cp-'))await customerPortal.action(action);
   else if(action.startsWith('so-'))await salesOrders.action(action,id);
+  else if(action.startsWith('prod-'))await production.action(action,id);
   else if(action==='refresh')await refresh(true);
   else if(action==='logout'){ await S.client.auth.signOut(); S.cart=[];S.pending=null; }
   else if(action==='disconnect'){if(S.client)await S.client.auth.signOut();localStorage.removeItem('campus-connection');location.reload();}
@@ -317,6 +321,7 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   supplierPlanning.change(event.target);
+  production.change(event.target);
   if(event.target.closest('#customer-order-form'))customerPortal.estimate(event.target.closest('form'));
   if(event.target.id==='location'){S.location=event.target.value;render();}
   if(event.target.id==='customer')S.customer=event.target.value;
@@ -362,6 +367,7 @@ document.addEventListener('submit',async event=>{
       }
     } else if(form.id==='customer-order-form')await customerPortal.submit(form);
     else if(form.id==='sales-order-form')await salesOrders.submit(form);
+    else if(form.id.startsWith('production-'))await production.submit(form);
     else if(form.id==='sale-form')await completeSale();
     else if(form.id==='inventory-form'){
       S.busy=true;
@@ -389,3 +395,4 @@ async function boot() {
   }catch(error){connectionScreen();showError(error);}
 }
 boot();
+
