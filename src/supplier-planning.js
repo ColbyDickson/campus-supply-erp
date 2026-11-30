@@ -229,5 +229,5 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     const select=modal.querySelector('#receive-line');select.value=option.value;change(select);target.value='';modal.querySelector('[name="quantity"]').focus();
   }
   function reset(){tab='orders';error='';orders=[];suppliers=[];cards=[];plan=[];mrp={rows:[]};page=0;more=false;selectedSupplier='';bills=[];billPage=0;pending=null;week='all';location='all';}
-  return {refresh,view,mrpView,action,submit,change,scan,reset};
+  return {refresh,view,mrpView,action,submit,change,scan,reset,managerData:()=>({cards,plan})};
 }
