@@ -66,7 +66,7 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
   const products=[{id:p,name:'Blue ballpoint pen',sku:'PEN',barcode:'CS00001',category:'Writing',supplier_id:supplier,price:1,standard_cost:0.35,reorder_point:5,lead_days:4,is_kit:false}];
   const rows={products,suppliers:[{id:supplier,name:'Test writing supplier',email:'orders@example.com',phone:'801-555-0100',quoted_lead_days:4,payment_term_days:30}],purchase_orders:[],locations:[{id:l,name:'Storefront'},{id:other,name:'Stockroom'}],stock:[{product_id:p,location_id:l,quantity:10,average_cost:0.35},{product_id:p,location_id:other,quantity:5,average_cost:0.35}],bom:[],customers:[{id:'77777777-7777-4777-8777-777777777777',name:'Test customer'}],sales_orders:[],settings:{tax_rate:0.0725,ordering_cost:25,annual_holding_rate:0.25},sales:[],movements:[]};
   let checkoutCalls=0, printed=0, orderCalls=0, orderRequest, failFulfill=true, orderUnavailable=false, planningUnavailable=false,reviewed=false;
-  const payments=[];rows.operating_expenses=[];const expenseRequests=[];let expenseUnavailable=false;
+  const payments=[];rows.operating_expenses=[];rows.production_orders=[];const expenseRequests=[];let expenseUnavailable=false;
   const mockPlan=()=>[{...products[0],safety_stock:2,review_days:7,daily_usage:3,annual_demand:1095,unit_cost:.35,holding_cost:.0875,ordering_cost:rows.settings.ordering_cost,holding_rate:rows.settings.annual_holding_rate,on_hand:rows.stock.reduce((n,x)=>n+x.quantity,0),incoming:0,inventory_position:13,reorder_point:14,eoq:791,suggested_quantity:791,order_by:'2026-11-25',last_reviewed:reviewed?new Date().toISOString():null,last_decision:reviewed?'Defer':null,review_due:'2026-11-30',history_from:'2026-05-23',history_through:'2026-11-22',history_days:184}];
   const mockBills=()=>rows.purchase_orders.flatMap(po=>po.purchase_lines.flatMap(line=>line.purchase_receipts.map(r=>({...r,po_id:po.id,source:'manual',product:products[0].name,unit_cost:line.unit_cost,amount:r.quantity*line.unit_cost,paid:payments.filter(x=>x.id===r.id).reduce((n,x)=>n+x.amount,0),outstanding:r.quantity*line.unit_cost-payments.filter(x=>x.id===r.id).reduce((n,x)=>n+x.amount,0),payments:payments.filter(x=>x.id===r.id)}))));
   w.print=()=>{printed++;};
@@ -237,6 +237,35 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     assert.equal(rows.stock[0].quantity,6);click(w,`receipt:${order.id}`);await waitFor(()=>w.document.querySelector('.receipt')?.textContent.includes('Thanks for stopping'));
     assert.match(w.document.querySelector('.receipt').textContent,/2.15/);click(w,'close');click(w,`so-view:${order.id}`);click(w,`so-close:${order.id}`);
     await waitFor(()=>w.document.querySelector('#modal').textContent.includes('Status: Closed'));assert.equal(rows.stock[0].quantity,6);click(w,'close');
+    // Budget planning reads live-shaped sources, does not write on what-if,
+    // and hands a complete supplier basket into the existing safe draft flow.
+    const part='88888888-8888-4888-8888-888888888888',budgetOrder='99999999-9999-4999-8999-999999999999',smallOrder='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const due=new Date();due.setUTCDate(due.getUTCDate()+14);const dueDate=due.toISOString().slice(0,10);
+    rows.products.push({id:part,name:'Budget part <script>',sku:'PART',barcode:'CS00002',category:'Writing',supplier_id:supplier,price:1,standard_cost:.5,reorder_point:1,lead_days:4,is_kit:false});
+    rows.sales_orders.push({id:budgetOrder,customer_id:rows.customers[0].id,location_id:l,required_date:dueDate,status:'Order Placed',created_at:new Date().toISOString(),sales_order_lines:[{product_id:p,quantity:8},{product_id:part,quantity:2}]},
+      {id:smallOrder,customer_id:rows.customers[0].id,location_id:l,required_date:dueDate,status:'Order Placed',created_at:new Date(Date.now()+1000).toISOString(),sales_order_lines:[{product_id:p,quantity:1}]});
+    const poCount=rows.purchase_orders.length;
+    click(w,'nav:purchasing');await waitFor(()=>w.document.querySelector('[data-act="sp-tab:budget"]'));
+    click(w,'sp-tab:budget');await waitFor(()=>w.document.querySelector('[data-act="sp-budget-draft:0"]'));
+    assert.match(w.document.querySelector('.budget-metrics').textContent,/\$2\.05/);
+    w.document.querySelector('#budget-amount').value='0';submit(w,'#sp-budget-form');
+    await waitFor(()=>w.document.querySelector('.budget-metrics .metric>strong')?.textContent==='$0.00');
+    assert.match(w.document.querySelector('.page').textContent,/Over budget/);assert.equal(rows.purchase_orders.length,poCount);assert.equal(rows.stock[0].quantity,6);
+    w.document.querySelector('#budget-amount').value='2.05';submit(w,'#sp-budget-form');
+    await waitFor(()=>w.document.querySelector('[data-act="sp-budget-draft:0"]'));
+    assert.equal(w.document.querySelectorAll('.budget-metrics .metric>strong')[2].textContent,'$0.00');
+    click(w,'sp-budget-explain:0');assert.match(w.document.querySelector('#modal').textContent,/complete material purchase fits/);assert.equal(w.document.querySelector('#modal script'),null);click(w,'close');
+    rows.products.find(x=>x.id===part).standard_cost=.6;
+    click(w,'sp-budget-draft:0');await waitFor(()=>w.document.querySelector('#notice').textContent.includes('Planning records changed'));
+    assert.equal(w.document.querySelector('#po-form'),null);
+    click(w,'sp-budget-draft:0');await waitFor(()=>w.document.querySelector('#po-form'));
+    assert.equal(w.document.querySelector(`[name="qty-${p}"]`).value,'2');assert.equal(w.document.querySelector(`[name="qty-${part}"]`).value,'2');assert.equal(w.document.querySelector(`[name="cost-${part}"]`).value,'0.60');
+    assert.equal(rows.purchase_orders.length,poCount);submit(w,'#po-form');
+    await waitFor(()=>rows.purchase_orders.length===poCount+1&&w.document.querySelector('#modal').textContent.includes('Status: Draft'));
+    assert.equal(rows.stock[0].quantity,6);assert.equal(rows.purchase_orders[0].status,'Draft');click(w,'close');
+    await waitFor(()=>w.document.querySelector('.page').textContent.includes('Review existing drafts'));
+    rows.sales_orders=rows.sales_orders.filter(o=>![budgetOrder,smallOrder].includes(o.id));
+    click(w,'nav:orders');await waitFor(()=>w.document.querySelector('[data-act="so-new"]'));
     orderUnavailable=true;click(w,'refresh');await waitFor(()=>w.document.querySelector('.page').textContent.includes('005_sales_orders.sql'));
     click(w,'nav:checkout');assert.ok(w.document.querySelector('#sale-form'));
     click(w,'nav:guide');assert.match(w.document.querySelector('.page').textContent,/Implemented · migration 010/);

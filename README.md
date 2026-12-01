@@ -84,6 +84,8 @@ Automated checks cover generated Code 128 images, the compiled scan-to-cart flow
 
 ## What is implemented
 
+**Budget planner wow feature:** open **Purchasing → Budget planner** to allocate a materials budget to complete confirmed customer orders, see trade-offs and timing risks, and review grouped PO drafts. It uses existing records and requires **no new SQL**. See [BUDGET_PLANNER_GUIDE.md](BUDGET_PLANNER_GUIDE.md) for installation, formulas and live testing steps.
+
 - Staff authentication and explicit enrollment; row-level security on all business tables.
 - On-hand inventory by item and location; transfers with weighted average costing; cycle-count and damage adjustments with explanations.
 - Transactional multi-line checkout, repeated-scan aggregation, database-controlled prices, stored tax rate, discounts, revenue, product costs, and receipts. Negative stock is rejected. A checkout retried with the same request ID records only one sale.
@@ -97,7 +99,7 @@ Automated checks cover generated Code 128 images, the compiled scan-to-cart flow
 
 ## What remains before the final demo
 
-The team wow feature and live acceptance checks remain. Inventory backorders/availability and returns/exchanges are implemented in migration 009; production and issued-build MRP integration are implemented in migration 010. See [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for inventory/returns setup and [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md) for procurement and production/MRP details. Five single-level kit BOMs are supplied.
+The budget purchasing planner is implemented as the team's wow feature; live acceptance checks remain. Inventory backorders/availability and returns/exchanges are implemented in migration 009; production and issued-build MRP integration are implemented in migration 010. See [BUDGET_PLANNER_GUIDE.md](BUDGET_PLANNER_GUIDE.md) for planner checks, [INVENTORY_RETURNS_GUIDE.md](INVENTORY_RETURNS_GUIDE.md) for inventory/returns setup and [PURCHASING_MRP_GUIDE.md](PURCHASING_MRP_GUIDE.md) for procurement and production/MRP details. Five single-level kit BOMs are supplied.
 
 Purchasing records receipt bills and payments separately; bill payment is not another P&L expense. Migration 009 links returns to the original revenue, tax and COGS; migration 010 adds WIP inventory valuation and all-scrap production expense. Rent, payroll and a full general ledger remain outside this implementation. Inventory turnover is COGS for the selected period divided by the average of opening and closing inventory value; it is **not annualized**. The tax rate is fictional for class and editable by the project owner in `settings`.
 

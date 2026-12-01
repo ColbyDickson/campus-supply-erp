@@ -1,7 +1,8 @@
 import { money, escapeHtml as e, utcDay } from './domain.js';
+import { budgetPurchasingModule } from './budget-purchasing.js';
 
-// Purchasing, supplier analytics and MRP share server-calculated facts. This
-// module renders results; PostgreSQL owns mutations, costing and netting.
+// PostgreSQL owns mutations, costing and MRP netting. Budget scenarios use a
+// read-only snapshot and hand reviewed purchases to the same draft workflow.
 export function supplierPlanningModule({ S, modal, button, options, locationName, load, render, notify }) {
   let tab='orders', error='', orders=[], suppliers=[], cards=[], plan=[], mrp={rows:[]};
   let page=0, more=false, selectedSupplier='', bills=[], billPage=0, week='all', location='all', pending=null;
@@ -16,6 +17,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
   const open=html=>{modal.classList.add('planning-dialog');modal.innerHTML=html;if(!modal.open)modal.showModal();};
   const input=(label,name,value,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" value="${e(value)}" ${attrs}></label>`;
   const rpc=async(name,args={})=>{const r=await S.client.rpc(name,args);if(r.error)throw r.error;return r.data;};
+  const budgetPlanner=budgetPurchasingModule({S,modal,button,locationName,render,draftPurchase:newPurchase,refreshCatalog:load,scorecards:()=>cards});
   function remember(value){pending=value;if(value)localStorage.setItem(key(),JSON.stringify(value));else localStorage.removeItem(key());}
   async function refresh() {
     try {
@@ -30,6 +32,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
       cards=results[2];plan=results[3];mrp=results[4];error='';
       if(selectedSupplier)bills=await rpc('supplier_bills',{p_supplier:selectedSupplier,p_page:billPage});
       S.replenishment=plan;
+      if(tab==='budget')await budgetPlanner.refresh();
     }catch(err){error=err.message;}
   }
   function setup() {
@@ -38,8 +41,8 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
   function pendingNotice(){return pending?`<div class="pending-note">A ${e(pending.label)} request is awaiting confirmation. Retry the saved request before starting another. ${btn('Retry saved request','sp-retry')}</div>`:'';}
   function view() {
     if(error)return setup();
-    return `${pendingNotice()}<div class="planning-tabs" role="group" aria-label="Purchasing sections">${[['orders','Purchase orders'],['suppliers','Suppliers & payments'],['reorder','Reorder & EOQ']].map(([id,label])=>btn(label,`sp-tab:${id}`,tab===id?'primary':'secondary')).join('')}</div>
-      ${tab==='orders'?ordersView():tab==='suppliers'?suppliersView():reorderView()}`;
+    return `${pendingNotice()}<div class="planning-tabs" role="group" aria-label="Purchasing sections">${[['orders','Purchase orders'],['suppliers','Suppliers & payments'],['reorder','Reorder & EOQ'],['budget','Budget planner']].map(([id,label])=>btn(label,`sp-tab:${id}`,tab===id?'primary':'secondary')).join('')}</div>
+      ${tab==='orders'?ordersView():tab==='suppliers'?suppliersView():tab==='budget'?budgetPlanner.view(!!pending):reorderView()}`;
   }
   function ordersView() {
     return `<section class="panel planning-panel"><div class="panel-heading"><div><h2>Purchase orders</h2><p>Page ${page+1} · 50 orders per page · dates use UTC</p></div>${btn('New purchase order','new-po','primary',pending?'disabled':'')}</div>
@@ -54,7 +57,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     open(`${heading('New purchase order')}<form id="po-form" data-request="${crypto.randomUUID()}"><label>Supplier<select name="supplier" id="po-supplier">${options(suppliers,s.id)}</select></label>
       <label>Planned delivery location<select name="location">${options(S.locations,prefill?.location_id||S.location)}</select></label>
       <p>Quoted lead: ${s.quoted_lead_days} days · Net ${s.payment_term_days}. The expected date is set when you record dispatch. ${prefill?`Suggested from ${e(prefill.origin)}. Review quantities and timing before ordering.`:''}</p>
-      <div class="table-wrap"><table><thead><tr><th>ITEM</th><th>QUANTITY</th><th>UNIT COST ($)</th></tr></thead><tbody>${items.map(x=>`<tr><td>${e(x.name)}</td><td><input aria-label="Quantity for ${e(x.name)}" name="qty-${x.id}" type="number" min="0" max="10000" step="1" value="${prefill?.product_id===x.id?prefill.quantity:0}"></td><td><input aria-label="Cost for ${e(x.name)}" name="cost-${x.id}" type="number" min="0" max="1000000" step="0.01" value="${Number(x.standard_cost).toFixed(2)}"></td></tr>`).join('')}</tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>ITEM</th><th>QUANTITY</th><th>UNIT COST ($)</th></tr></thead><tbody>${items.map(x=>`<tr><td>${e(x.name)}</td><td><input aria-label="Quantity for ${e(x.name)}" name="qty-${x.id}" type="number" min="0" max="10000" step="1" value="${prefill?.items?.find(l=>l.product_id===x.id)?.quantity??(prefill?.product_id===x.id?prefill.quantity:0)}"></td><td><input aria-label="Cost for ${e(x.name)}" name="cost-${x.id}" type="number" min="0" max="1000000" step="0.01" value="${Number(prefill?.items?.find(l=>l.product_id===x.id)?.unit_cost??x.standard_cost).toFixed(2)}"></td></tr>`).join('')}</tbody></table></div>
       <button class="primary wide">Save PO draft</button></form>`);
   }
   function orderDocument(o) {
@@ -166,6 +169,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     }finally{S.busy=false;}
   }
   async function submit(form) {
+    if(form.id==='sp-budget-form'){await budgetPlanner.submit(form);return;}
     const f=new FormData(form),id=form.id,n=name=>Number(f.get(name));
     if(pending)throw new Error('Retry the saved request first.');
     if(id==='po-form') {
@@ -191,7 +195,8 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     modal.close();render();await sendPending();
   }
   async function action(name,id) {
-    if(name==='sp-tab'){tab=id;selectedSupplier='';await refresh();render();}
+    if(name.startsWith('sp-budget-'))await budgetPlanner.action(name,id);
+    else if(name==='sp-tab'){tab=id;selectedSupplier='';await refresh();render();}
     else if(name==='sp-refresh'){await load();await refresh();render();}
     else if(name==='new-po')newPurchase();
     else if(name==='po')details(id);
@@ -217,6 +222,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     else if(name==='sp-reorder-po')draftSuggestion(plan.find(x=>x.id===id),'company-wide forecast review');
   }
   function change(target) {
+    budgetPlanner.change(target);
     if(target.id==='po-supplier')newPurchase(target.value);
     if(target.id==='receive-line')modal.querySelector('[name="quantity"]').max=target.selectedOptions[0].dataset.remaining;
     if(target.id==='mrp-week'){week=target.value;render();}
@@ -228,7 +234,7 @@ export function supplierPlanningModule({ S, modal, button, options, locationName
     if(!option)throw new Error('This barcode is not an outstanding item on this PO.');
     const select=modal.querySelector('#receive-line');select.value=option.value;change(select);target.value='';modal.querySelector('[name="quantity"]').focus();
   }
-  function reset(){tab='orders';error='';orders=[];suppliers=[];cards=[];plan=[];mrp={rows:[]};page=0;more=false;selectedSupplier='';bills=[];billPage=0;pending=null;week='all';location='all';}
+  function reset(){budgetPlanner.reset();tab='orders';error='';orders=[];suppliers=[];cards=[];plan=[];mrp={rows:[]};page=0;more=false;selectedSupplier='';bills=[];billPage=0;pending=null;week='all';location='all';}
   return {refresh,view,mrpView,action,submit,change,scan,reset};
 }
 
