@@ -6,7 +6,7 @@ const rate = (a,b) => b ? `${(Number(a)/Number(b)*100).toFixed(1)}%` : '—';
 const cycle = value => value==null ? '—' : `${Number(value).toFixed(1)} hrs`;
 
 export function productionModule({S,modal,button,options,locationName,load,render,notify}) {
-  let orders=[], report=null, setupError='';
+  let orders=[], report=null, loadError=null;
   const p=id=>S.products.find(x=>x.id===id);
   const bomFor=id=>S.bom.filter(x=>x.parent_id===id);
   const open=html=>{modal.innerHTML=html;modal.showModal();};
@@ -20,12 +20,13 @@ export function productionModule({S,modal,button,options,locationName,load,rende
   const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function refresh(){
     const [a,b]=await Promise.all([
-      S.client.from('production_orders').select('*,products(name,sku),locations(name)').order('created_at',{ascending:false}).limit(100),
+      // Products also relate through production_order_materials. Select the
+      // direct finished-product FK so PostgREST does not report PGRST201.
+      S.client.from('production_orders').select('*,products!production_orders_product_id_fkey(name,sku),locations!production_orders_location_id_fkey(name)').order('created_at',{ascending:false}).limit(100),
       S.client.rpc('production_report',{p_from:S.from,p_to:S.to}),
     ]);
-    if(a.error){setupError=a.error.message;orders=[];report=null;return;}
-    if(b.error){setupError=b.error.message;orders=a.data||[];report=null;return;}
-    setupError='';orders=a.data||[];report=b.data||null;
+    loadError=a.error||b.error||null;
+    orders=a.data||[];report=loadError?null:b.data||null;
   }
   function newOrder(){
     const products=kitOptions(), defaultProduct=products[0]?.id;
@@ -86,7 +87,10 @@ export function productionModule({S,modal,button,options,locationName,load,rende
     }
   }
   function view(){
-    if(setupError)return `<section class="panel"><div class="panel-heading"><div><h2>Production setup needed</h2><p>Production orders need the new database migration.</p></div></div><p>Ask the project owner to apply <code>supabase/009_production.sql</code> after migrations 001–008. ${escape(setupError)}</p></section>`;
+    if(loadError){
+      const missingSetup=['42P01','42883','PGRST202','PGRST205'].includes(loadError.code);
+      return `<section class="panel"><div class="panel-heading"><div><h2>${missingSetup?'Production setup needed':'Production could not load'}</h2><p>${missingSetup?'The production table or reporting function is unavailable.':'Try refreshing. If the problem continues, share the message below with the project owner.'}</p></div></div>${missingSetup?'<p>Ask the project owner to check whether <code>supabase/010_production.sql</code> was applied after migration 009. Apply it only if it has not already been run. After installing production, apply or reapply <code>supabase/011_financial_reporting_expenses.sql</code> to preserve expense reporting.</p>':''}<p>${escape(loadError.message)}</p></section>`;
+    }
     const reportRows=report?.orders||[],active=orders.filter(x=>['Planned','In Progress'].includes(x.status));
     const m=report?.metrics||{};
     return `<section class="metrics">${metric('MATERIAL COST / GOOD UNIT',Number(m.good)?money(Number(m.material_cost)/Number(m.good)):'—',`${qty(m.completed_orders)} completed builds · ${qty(m.good)} good units`)}${metric('FIRST-PASS YIELD',m.yield_rate==null?'—':`${Number(m.yield_rate).toFixed(1)}%`,`${qty(m.good)} good of ${qty(m.started)} started`,'highlight')}${metric('SCRAP RATE',m.scrap_rate==null?'—':`${Number(m.scrap_rate).toFixed(1)}%`,`${qty(m.scrapped)} scrapped · ${qty(m.reworked)} reworked`)}${metric('AVERAGE CYCLE',cycle(m.average_cycle_hours),'Start to finish')}</section>
@@ -97,6 +101,6 @@ export function productionModule({S,modal,button,options,locationName,load,rende
   }
   const metric=(label,value,description,accent='')=>`<article class="metric ${accent}"><span>${label}</span><strong>${value}</strong><small>${description}</small></article>`;
   const money=value=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(value||0));
-  function reset(){orders=[];report=null;setupError='';}
+  function reset(){orders=[];report=null;loadError=null;}
   return {refresh,view,action,submit,change,reset};
 }
