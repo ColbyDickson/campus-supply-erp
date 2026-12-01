@@ -9,6 +9,7 @@ import { expensesModule } from './expenses.js';
 import { returnsModule } from './returns.js';
 import { inventoryAvailability } from './inventory-availability.js';
 import { productionModule } from './production.js';
+import { barcodeScanner, findBarcodeProduct } from './barcode-scanner.js';
 
 const root = document.querySelector('#app');
 const modal = document.querySelector('#modal');
@@ -40,6 +41,7 @@ const availability = inventoryAvailability({ S, button, locationName });
 const customerPortal = customerPortalModule({ S, button, notify, render: renderCustomer });
 const production = productionModule({ S, modal, button, options, locationName, load, render, notify });
 const expenses = expensesModule({ S, modal, button, load, render, notify });const pendingKey = () => `campus-pending-sale:${S.session.user.id}`;
+const phoneScanner = barcodeScanner();
 function notify(message, error = false) {
   const n = document.querySelector('#notice');
   clearTimeout(noticeTimer); n.textContent = message; n.className = error ? 'visible error' : 'visible';
@@ -76,7 +78,7 @@ function customerAccessScreen(mode=S.customerAuthMode) {
 async function connect(config) {
   S.client = createClient(config.url, config.key);
   S.client.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') { const wasCustomer=S.role==='customer';S.session=null;S.role='';stopSync();salesOrders.reset();supplierPlanning.reset();returns.reset();production.reset();expenses.reset();modal.close();if(wasCustomer)customerAccessScreen('login');else loginScreen(); }    if (event === 'TOKEN_REFRESHED') S.session = session;
+    if (event === 'SIGNED_OUT') { phoneScanner.close();const wasCustomer=S.role==='customer';S.session=null;S.role='';stopSync();salesOrders.reset();supplierPlanning.reset();returns.reset();production.reset();expenses.reset();modal.close();if(wasCustomer)customerAccessScreen('login');else loginScreen(); }    if (event === 'TOKEN_REFRESHED') S.session = session;
   });
   const { data, error } = await S.client.auth.getSession();
   if (error) throw error;
@@ -87,6 +89,7 @@ function stopSync() {
   if (channel) { S.client.removeChannel(channel); channel = null; }
 }
 async function startSession(session) {
+  phoneScanner.close();
   S.session = session;
   S.nav='dashboard';S.cart=[];S.discount=0;S.customer='';S.pending=null;S.role='';salesOrders.reset(); supplierPlanning.reset(); returns.reset();production.reset();expenses.reset();  root.innerHTML = '<main class="loading"><span class="spinner"></span><p>Opening your workspace…</p></main>';
   try {
@@ -147,7 +150,7 @@ async function load() {
 }
 async function refresh(force = false) {
   if (!S.session || S.refreshing || S.busy) return;
-  if (!force && (modal.open || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))) return;
+  if (!force && (modal.open || phoneScanner.isOpen() || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))) return;
   S.refreshing = true;
   try { if(S.role==='customer'){await customerPortal.load();renderCustomer();return;} await load(); if(['purchasing','mrp'].includes(S.nav))await supplierPlanning.refresh(); if(S.nav==='orders')await salesOrders.refresh(); if(S.nav==='returns')await returns.refresh();if(S.nav==='production')await production.refresh(); if(S.nav==='reports')await expenses.refresh(); render(); } catch(error) { showError(new Error(`Refresh failed. ${error.message}`)); }  finally { S.refreshing=false; }
 }
@@ -196,7 +199,7 @@ function salesTable() {
 }
 function inventory() {
   const q=S.query.trim().toLowerCase(), items=S.products.filter(p=>`${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(q));
-  return `<section class="panel"><div class="toolbar"><div class="search"><span>⌕</span><input id="inventory-search" placeholder="Search items, SKU, or scan a barcode…" value="${e(S.query)}" aria-label="Search inventory" autofocus></div>${button('Print barcode labels','labels','secondary')}</div>
+  return `<section class="panel"><div class="toolbar"><div class="search"><span>⌕</span><input id="inventory-search" placeholder="Search items, SKU, or scan a barcode…" value="${e(S.query)}" aria-label="Search inventory" autofocus></div><div class="toolbar-actions">${button('Scan barcode','scan:inventory','secondary')}${button('Print barcode labels','labels','secondary')}</div></div>
     <p class="table-caption">${items.length} items · ${e(locationName(S.location))} · Reorder points apply to company-wide stock. Scan then press Enter to adjust an exact match.</p>
     <div class="table-wrap"><table><thead><tr><th>ITEM / SKU</th><th>BARCODE</th><th>ON HAND</th><th>AVG. COST</th><th>PRICE</th><th>REORDER POINT</th><th>BACKORDERS / AVAILABILITY</th><th>ACTIONS</th></tr></thead><tbody>${items.map(p=>{const s=stockAt(p.id),all=S.stock.filter(x=>x.product_id===p.id).reduce((n,x)=>n+x.quantity,0);return `<tr><td><div class="item-name"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'K':'S'}</span><div><strong>${e(p.name)}</strong><small>${e(p.sku)} · ${e(p.category)}</small></div></div></td><td class="mono">${e(p.barcode)}</td><td><span class="stock-number">${s.quantity}</span>${all<=p.reorder_point?'<span class="badge warning">Low overall</span>':''}</td><td>${money(s.average_cost)}</td><td>${money(p.price)}</td><td>${p.reorder_point}</td><td>${availability.cell(p.id)}</td><td><div class="row-actions">${button('Adjust',`adjust:${p.id}`,'small-button')}${button('Transfer',`transfer:${p.id}`,'small-button')}</div></td></tr>`;}).join('') || '<tr><td colspan="8" class="empty">No matching items.</td></tr>'}</tbody></table></div></section>
     ${availability.view()}
@@ -205,7 +208,7 @@ function inventory() {
 function checkoutView() {
   const q=S.posQuery.toLowerCase(), items=S.products.filter(p=>`${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(q));
   const totals=cartTotals(S.cart,S.products,S.discount,S.settings.tax_rate);
-  return `${S.pending?'<div class="pending-note">This checkout is awaiting confirmation. Retry the same request to check its result safely; it will not charge inventory twice.</div>':''}<div class="checkout-grid"><section class="panel catalog"><div class="search"><span>⌕</span><input id="pos-search" placeholder="Scan barcode + Enter, or search products…" value="${e(S.posQuery)}" aria-label="Scan or search products" ${S.pending?'disabled':''} autofocus></div><p class="hint">A USB barcode scanner works like a keyboard. Print labels from Inventory.</p><div class="product-grid">${items.map(p=>{const s=stockAt(p.id);return `<button class="product-card" data-act="add:${p.id}" ${!s.quantity||S.pending?'disabled':''}><div class="product-card-top"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'KIT':'SUP'}</span><span>${s.quantity} available</span></div><strong>${e(p.name)}</strong><small>${e(p.sku)}</small><div class="product-price">${money(p.price)}<span>＋</span></div></button>`;}).join('') || '<p class="empty">No matching products.</p>'}</div></section>
+  return `${S.pending?'<div class="pending-note">This checkout is awaiting confirmation. Retry the same request to check its result safely; it will not charge inventory twice.</div>':''}<div class="checkout-grid"><section class="panel catalog"><div class="barcode-search"><div class="search"><span>⌕</span><input id="pos-search" placeholder="Scan barcode + Enter, or search products…" value="${e(S.posQuery)}" aria-label="Scan or search products" ${S.pending?'disabled':''} autofocus></div>${button('Scan barcode','scan:checkout','secondary',S.pending?'disabled':'')}</div><p class="hint">Use your phone camera or a USB scanner. Print Code 128 labels from Inventory.</p><div class="product-grid">${items.map(p=>{const s=stockAt(p.id);return `<button class="product-card" data-act="add:${p.id}" ${!s.quantity||S.pending?'disabled':''}><div class="product-card-top"><span class="item-mark ${p.is_kit?'kit':''}">${p.is_kit?'KIT':'SUP'}</span><span>${s.quantity} available</span></div><strong>${e(p.name)}</strong><small>${e(p.sku)}</small><div class="product-price">${money(p.price)}<span>＋</span></div></button>`;}).join('') || '<p class="empty">No matching products.</p>'}</div></section>
     <section class="panel sale-panel"><div class="panel-heading"><div><h2>Current sale</h2><p>${e(locationName(S.location))}</p></div><span class="badge">${S.cart.reduce((n,l)=>n+l.quantity,0)} units</span></div>
     <form id="sale-form"><fieldset ${S.pending?'disabled':''}><label>Customer<select id="customer"><option value="">Walk-in customer</option>${options(S.customers,S.customer)}</select></label><div class="cart-lines">${S.cart.map(l=>{const p=product(l.product_id);return `<div class="cart-line"><div><strong>${e(p.name)}</strong><small>${money(p.price)} each · ${stockAt(p.id).quantity} available</small></div><div class="quantity-control">${button('−',`qty:${p.id}:-1`,'','type="button" aria-label="Reduce quantity"')}<span>${l.quantity}</span>${button('＋',`qty:${p.id}:1`,'','type="button" aria-label="Increase quantity"')}</div><strong>${money(Number(p.price)*l.quantity)}</strong></div>`;}).join('') || '<div class="empty-cart">'+icon('checkout')+'<strong>Ready when you are.</strong><p>Scan a barcode or choose an item to start a sale.</p></div>'}</div><label>Discount amount ($)<input id="discount" type="number" min="0" max="${totals.subtotal}" step="0.01" value="${S.discount}"></label></fieldset>
     <div class="totals"><div><span>Subtotal</span><span>${money(totals.subtotal)}</span></div><div><span>Discount</span><span>−${money(S.discount)}</span></div><div><span>Tax (${(Number(S.settings.tax_rate)*100).toFixed(2)}%)</span><span>${money(totals.tax)}</span></div><div class="grand-total"><span>Total</span><span>${money(totals.total)}</span></div></div>
@@ -227,7 +230,7 @@ function reports() {
     ${expenses.view()}<section class="panel"><div class="panel-heading"><div><h2>How the calculations connect</h2><p>These results are computed from the records in the database.</p></div></div><div class="formula-grid"><div><strong>Net sales</strong><p>Stored sale subtotals − discounts − original net refunds. Tax and tax refunds are excluded.</p></div><div><strong>Inventory value</strong><p>On-hand stock at weighted average cost plus material cost in in-progress builds.</p></div><div><strong>Inventory turnover</strong><p>Period COGS ÷ average of opening and closing inventory values, reconstructed from movement history.</p><small>Opening ${money(S.report.opening_inventory)} · Closing ${money(S.report.closing_inventory)}</small></div></div></section>`;
 }
 function guide() {
-  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Built · verify database & live','Three locations, transfers, cycle-count/damage adjustments, computed backorders and scheduled or supplier-lead availability estimates. Confirm database update 009. Estimates do not reserve stock.'],['3','Barcodes','Working · hardware check','Code 128 labels and USB/keyboard scan-to-add, scan-to-adjust, and scan-to-receive. Test printed labels with the scanner you will bring to the demo.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','Built · verify database & live','Original-receipt partial refunds, original discounts/tax/costs, saleable restocking, quality write-offs with reasons, linked replacement sales and safe retries. Confirm database update 009. Payments/refunds are simulated.'],['6','Production','Implemented · migration 010','Issue BOM components, complete good/scrap/rework quantities, roll up component cost, and report yield, scrap, cost, and cycle time over a date range. Apply migration 010 after 009, then apply or reapply 011 so production reporting keeps operating expenses.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Issued production orders count as firm build supply (010).'],['9','Financial reporting','Implemented · verify live','P&L includes returns, production WIP/scrap, and recorded operating expenses (009/010/011). Apply 011 after 010, or reapply 011 if it was installed first.'],['10','Manager reporting','Implemented · verify live','Daily/weekly sales, top items, low-stock order suggestions and dates, inventory by location, supplier performance, and production reports.'],['11','Customer portal','Implemented in code · migration 008','Customer sign-in, location availability, pickup-order requests, and customer-only order history. Verify email sign-up and permissions in the shared Supabase project.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
+  const rows=[['1','Point of sale','Foundation ready','Multi-line sales, tax, discounts, stored receipts, stock reduction and COGS.'],['2','Inventory','Built · verify database & live','Three locations, transfers, cycle-count/damage adjustments, computed backorders and scheduled or supplier-lead availability estimates. Confirm database update 009. Estimates do not reserve stock.'],['3','Barcodes','Working · hardware check','Code 128 labels, phone-camera scan-to-add in Checkout and lookup in Inventory, plus USB/keyboard scan-to-add, scan-to-adjust, and scan-to-receive. Test printed labels and camera permissions on your actual phone before the demo.'],['4','Sales orders','Implemented · verify live','Customer orders, required dates, fixed quotes, atomic fulfillment, receipts, closing and cancellation (migration 005). Orders do not reserve stock.'],['5','Returns & exchanges','Built · verify database & live','Original-receipt partial refunds, original discounts/tax/costs, saleable restocking, quality write-offs with reasons, linked replacement sales and safe retries. Confirm database update 009. Payments/refunds are simulated.'],['6','Production','Implemented · migration 010','Issue BOM components, complete good/scrap/rework quantities, roll up component cost, and report yield, scrap, cost, and cycle time over a date range. Apply migration 010 after 009, then apply or reapply 011 so production reporting keeps operating expenses.'],['7','Purchasing & suppliers','Implemented · verify live','Supplier editing, drafts, email preparation and recorded dispatch, PO/receipt/payment history, computed scorecards, EOQ and periodic manual review (006/007). Sending occurs in your email app.'],['8','MRP','Implemented · verify live','Four-week, location-specific demand netting, finished-kit stock allocation, BOM explosion, timely open POs, buy/build quantities and lead-time dates. Issued production orders count as firm build supply (010).'],['9','Financial reporting','Implemented · verify live','P&L includes returns, production WIP/scrap, and recorded operating expenses (009/010/011). Apply 011 after 010, or reapply 011 if it was installed first.'],['10','Manager reporting','Implemented · verify live','Daily/weekly sales, top items, low-stock order suggestions and dates, inventory by location, supplier performance, and production reports.'],['11','Customer portal','Implemented in code · migration 008','Customer sign-in, location availability, pickup-order requests, and customer-only order history. Verify email sign-up and permissions in the shared Supabase project.'],['12','Multi-user access','Verify in Supabase','Staff accounts, server transactions, realtime subscription and 10-second refresh fallback. Test two real browsers.']];
   return `<section class="panel guide-intro"><p class="eyebrow">TEAM IMPLEMENTATION</p><h2>A working foundation, with a clear path forward.</h2><p>This starter is not the finished assignment. Before the live demo, complete and verify all twelve capabilities. Every teammate should be able to explain how a sale, a build, and a purchase affect the rest of the system.</p></section><section class="panel"><div class="panel-heading"><h2>Assignment checklist</h2></div><div class="table-wrap"><table><thead><tr><th>#</th><th>CAPABILITY</th><th>STATUS</th><th>DETAILS</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td><strong>${r[1]}</strong></td><td><span class="badge ${r[2]==='To build'?'warning':''}">${r[2]}</span></td><td>${r[3]}</td></tr>`).join('')}</tbody></table></div></section>
     <section class="panel"><div class="panel-heading"><div><h2>Inventory and returns: team verification</h2><p>Capabilities 2 and 5 are built. Local checks passed; confirm the shared database and live workflow before the class demo.</p></div></div><div class="formula-grid"><div><strong>1. Confirm database setup</strong><p>Apply 009 returns after 008, then 010 production and 011 expenses. If 011 ran before 010, reapply 011 afterward. Do not reset or reseed the shared project.</p></div><div><strong>2. Verify inventory</strong><p>Switch locations, transfer an item, and record a reason-coded adjustment. Place orders beyond available stock and confirm backorders. Receive a PO and refresh: stock and shortages should change. Supplier estimates assume an order today; kit dates need scheduled production.</p></div><div><strong>3. Verify returns and exchanges</strong><p>Sell items with a discount. Return a good unit, write off a quality-failed unit with a reason, then exchange an item. Compare inventory and financial reports. Try returning too many units or exchanging for unavailable stock: both must fail without partial changes.</p></div></div><p class="hint">Automated checks cover inventory, returns, expense accounting, permissions and UI workflows; previous desktop and phone checks used test data. Live Supabase, simultaneous staff sessions, printed receipts and physical barcode scanning still need team checks. An uncertain return must use Retry / confirm return. Payments and refunds are class simulations.</p></section>    <section class="panel"><div class="panel-heading"><h2>Tools & architecture</h2></div><div class="formula-grid"><div><strong>Code & hosting</strong><p>JavaScript, Vite, GitHub and GitHub Pages. AI coding assistance: OpenAI Codex in ChatGPT.</p></div><div><strong>Shared data & identity</strong><p>Supabase PostgreSQL, Supabase Auth, row-level security and transactional database functions.</p></div><div><strong>Checks</strong><p>Node’s test runner and PGlite (PostgreSQL) check seeded data, transactions, valuation and access rules. Real Supabase and physical barcode checks are still required.</p></div></div></section>`;
 }
@@ -243,6 +246,22 @@ function addToCart(id,delta=1) {
   if(next<=0) S.cart=S.cart.filter(x=>x.product_id!==id);
   else if(line) line.quantity=next; else S.cart.push({product_id:id,quantity:next});
   S.discount=Math.min(S.discount,cartTotals(S.cart,S.products,0,0).subtotal); render();
+}
+function scanWithPhone(context) {
+  if (!S.session || S.role!=='staff' || S.nav!==context || !['checkout','inventory'].includes(context)) return;
+  if (context==='checkout' && S.pending) throw new Error('Confirm the pending checkout before adding items.');
+  phoneScanner.open({context,onScan:code=>{
+    if (!S.session || S.role!=='staff' || S.nav!==context || S.busy) throw new Error('Close the scanner and try again from Checkout or Inventory.');
+    const p=findBarcodeProduct(S.products,code);
+    if (!p) throw new Error('Barcode or SKU not found. Use a Campus Supply item label or enter its SKU.');
+    if (context==='checkout') {
+      if (S.pending) throw new Error('Confirm the pending checkout before adding items.');
+      if ((S.cart.find(line=>line.product_id===p.id)?.quantity||0)+1>stockAt(p.id).quantity) throw new Error('Not enough stock at this location. Choose another item or location.');
+      S.posQuery='';addToCart(p.id);notify(`${p.name} added to the sale · 1 unit.`);
+    } else {
+      S.query=p.barcode||p.sku;render();notify(`Found ${p.name} at ${locationName(S.location)}.`);
+    }
+  }});
 }
 function inventoryDialog(kind,id) {
   const p=product(id), s=stockAt(id);
@@ -283,14 +302,14 @@ function printContent(html) {
   const area=document.querySelector('#print-area'); area.innerHTML=html; window.print();
 }
 function showLabels() {
-  modal.innerHTML=`<div class="dialog-heading"><div><p class="eyebrow">PHYSICAL BARCODE SUPPORT</p><h2>Print your item labels</h2></div>${button('×','close','icon-button','aria-label="Close dialog"')}</div><p>Code 128 labels for all ${S.products.length} items. Print at 100% scale and test your USB scanner before the demo.</p><div class="barcode-labels">${S.products.map(p=>`<div class="barcode-label"><strong>${e(p.name)}</strong><svg data-barcode="${e(p.barcode)}"></svg><small>${e(p.sku)} · ${money(p.price)}</small></div>`).join('')}</div><div class="dialog-actions">${button('Print all labels','print-labels','primary')}</div>`;
+  modal.innerHTML=`<div class="dialog-heading"><div><p class="eyebrow">PHYSICAL BARCODE SUPPORT</p><h2>Print your item labels</h2></div>${button('×','close','icon-button','aria-label="Close dialog"')}</div><p>Code 128 labels for all ${S.products.length} items. Print at 100% scale. Use Scan barcode in Checkout or Inventory on your phone, or test a USB scanner before the demo.</p><div class="barcode-labels">${S.products.map(p=>`<div class="barcode-label"><strong>${e(p.name)}</strong><svg data-barcode="${e(p.barcode)}"></svg><small>${e(p.sku)} · ${money(p.price)}</small></div>`).join('')}</div><div class="dialog-actions">${button('Print all labels','print-labels','primary')}</div>`;
   for(const svg of modal.querySelectorAll('[data-barcode]')) JsBarcode(svg,svg.dataset.barcode,{format:'CODE128',width:2,height:45,fontSize:13,margin:12});
   modal.showModal();
 }
 async function handleAction(target) {
   const [action,id,arg]=target.dataset.act.split(':');
   if(S.busy&&action!=='close')return;
-  if(action==='nav'){S.nav=id;if(['purchasing','mrp'].includes(id))await supplierPlanning.refresh();if(id==='orders')await salesOrders.refresh();if(id==='returns')await returns.refresh();if(id==='production')await production.refresh();if(id==='reports')await expenses.refresh();render();}  else if(action==='report-period'){S.reportPeriod=id;render();}
+  if(action==='nav'){phoneScanner.close();S.nav=id;if(['purchasing','mrp'].includes(id))await supplierPlanning.refresh();if(id==='orders')await salesOrders.refresh();if(id==='returns')await returns.refresh();if(id==='production')await production.refresh();if(id==='reports')await expenses.refresh();render();}  else if(action==='report-period'){S.reportPeriod=id;render();}
   else if(action==='customer-access')customerAccessScreen('login');
   else if(action==='customer-login')customerAccessScreen('login');
   else if(action==='customer-signup')customerAccessScreen('signup');
@@ -304,6 +323,7 @@ async function handleAction(target) {
   else if(action==='logout'){ await S.client.auth.signOut(); S.cart=[];S.pending=null; }
   else if(action==='disconnect'){if(S.client)await S.client.auth.signOut();localStorage.removeItem('campus-connection');location.reload();}
   else if(action==='add')addToCart(id);
+  else if(action==='scan')scanWithPhone(id);
   else if(action==='qty')addToCart(id,Number(arg));
   else if(action==='adjust'||action==='transfer')inventoryDialog(action,id);
   else if(action==='close')modal.close();
@@ -339,7 +359,7 @@ document.addEventListener('keydown',event=>{
   }
   if(event.key==='Enter'&&['pos-search','inventory-search'].includes(event.target.id)){
     event.preventDefault(); const code=event.target.value.trim().toLowerCase();
-    const p=S.products.find(p=>p.barcode.toLowerCase()===code||p.sku.toLowerCase()===code);
+    const p=findBarcodeProduct(S.products,code);
     if(!p){notify('Barcode or SKU not found.',true);return;}
     if(event.target.id==='pos-search'){S.posQuery='';addToCart(p.id);document.querySelector('#pos-search')?.focus();}
     else inventoryDialog('adjust',p.id);

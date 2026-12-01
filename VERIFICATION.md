@@ -26,6 +26,10 @@ Use a fresh test Supabase project first. These operations change that project's 
 
 ## Before the final class demo
 
+For phone-camera scanning, follow [README → Phone camera scanning](README.md#phone-camera-scanning). No migration is needed. On an actual iPhone/Safari and Android/Chrome, verify Allow/Block permission, readable rear-camera preview, a printed label and a label displayed on another screen, one unit per scan, another scan of the same label, unknown-code and insufficient-stock errors, manual fallback, camera switching where available, and camera release after Close, backgrounding the page and sign-out. Confirm Inventory scanning only filters the item and never changes stock. Complete a test sale on the phone and verify its receipt and shared stock from a second staff session. A pending checkout must disable further camera additions.
+
+The camera update's automated checks decode actual JsBarcode-generated Code 128 pixels, feed blank then barcode frames through the compiled ZXing/video/canvas path into the cart, exercise manual Inventory lookup after permission denial, and check duplicate callbacks and late camera/decoder cleanup. These are simulated media checks; real camera permissions, focusing, browser layout and physical labels remain manual. No real browser preview or phone hardware check was possible in the managed session.
+
 Complete the pending modules in PROJECT_PLAN.md, then extend these checks to all twelve capabilities and the wow feature. Test partial PO receipts, late suppliers, unpaid/partially paid bills, cancelled/fulfilled orders, partial returns, failed-quality returns, exchanges, production scrap/rework, MRP timing, insufficient components and customer isolation. Every number must change correctly when its stored inputs change.
 
 The instructor chooses the live scenarios. Practice with varied requests rather than one memorized path. Every teammate must present a feature, dress professionally, and explain how the ERP connects operations and finance. Keep tool documentation in the app current. Bring the physical barcode labels and working scanner.
