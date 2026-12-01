@@ -68,12 +68,26 @@ Connection settings are stored in that browser, while business records are share
 
 Use **Inventory → Print barcode labels** to print Code 128 labels. A USB scanner must send Enter after each scan. Scan-to-adjust works by scanning into Inventory search and pressing Enter. Test printed labels with the scanner you will bring to class; typing a barcode is useful during development but does not prove physical scanning works.
 
+### Phone camera scanning
+
+This update uses the existing product barcodes. **No Supabase SQL or new accounts are required.** Merge the reviewed pull request including its rebuilt `docs/` folder, wait for the GitHub Pages deployment to finish, and refresh the website on the phone.
+
+1. Open the published HTTPS website in **Safari on iPhone** or **Chrome on Android**. Use the browser directly if an embedded chat/email browser does not offer camera access. Connect to the team's existing Supabase project if prompted, then sign in with an enrolled staff account.
+2. On a computer, open **Inventory → Print barcode labels**. Print a label, or leave it visible on that computer's screen for the phone to scan. Use Campus Supply's Code 128 labels; unrelated product packaging will not match unless its barcode is already in the catalog.
+3. On the phone, choose the working location, then **Checkout → Scan barcode**. Allow camera access. Hold the entire label horizontally in good lighting; move the phone back slightly if the image is blurry. The rear camera is preferred, and a Camera selector appears when multiple cameras are available.
+4. A successful scan adds **one unit** and closes the scanner. Tap Scan barcode again for another unit or product. Unknown items and quantities above available stock show an error. Scanning does not complete a sale: review the cart and tap **Complete sale** when ready. The cart belongs to this phone browser; completed sales and inventory changes are shared through Supabase.
+5. In **Inventory → Scan barcode**, a successful scan filters to that item at the selected location. It does not change stock or submit an adjustment. Use Adjust or Transfer explicitly if needed.
+
+If permission is denied, allow Camera in the browser's site settings and tap **Try camera again**. **Enter barcode or SKU → Use code** remains available when a camera is unavailable. Camera images are decoded on the device and are not uploaded. Closing the scanner, signing out, navigating away, or putting the page in the background releases the camera. Existing USB/keyboard entry and PO receiving remain available.
+
+Automated checks cover generated Code 128 images, the compiled scan-to-cart flow with simulated video frames, permission/manual fallback, camera selection and cleanup races. **Test actual camera focusing, permissions, layout and repeated scans on the team's iPhone/Android phones before the demo.** The software decoder supports browsers without the native BarcodeDetector API; device behavior still requires those live checks.
+
 ## What is implemented
 
 - Staff authentication and explicit enrollment; row-level security on all business tables.
 - On-hand inventory by item and location; transfers with weighted average costing; cycle-count and damage adjustments with explanations.
 - Transactional multi-line checkout, repeated-scan aggregation, database-controlled prices, stored tax rate, discounts, revenue, product costs, and receipts. Negative stock is rejected. A checkout retried with the same request ID records only one sale.
-- Code 128 labels, keyboard/USB scan-to-add, scan-to-adjust, and scan-to-receive against an open PO.
+- Code 128 labels, phone-camera scan-to-add in Checkout and lookup in Inventory, plus keyboard/USB scan-to-add, scan-to-adjust, and scan-to-receive against an open PO.
 - Production orders for BOM kits: component issue by location, work-in-progress valuation, finished goods at rolled-up component cost, start/finish timestamps, quality reason codes for scrap/rework, all-scrap expense, and date-range yield, scrap, unit-cost and cycle-time metrics (migration 010).
 - Daily and weekly sales, recent receipts, top products, low-stock order suggestions with order-by dates, inventory by location, supplier performance, modeled P&L, and period inventory turnover, all calculated from records.
 - Customer sign-up/login, safe item and location availability, pickup-order requests, and customer-only order history (migration 008).
@@ -123,7 +137,7 @@ flowchart LR
 
 Sales snapshot prices and unit costs so later cost changes do not rewrite past profit. Transfers remove value at the source cost and recalculate the destination average. The movement ledger records opening balances, generated historical replenishments, sales, transfers, and adjustments, enabling quantity and value reconciliation. All financial date filtering uses UTC; individual transaction timestamps are displayed in the viewer's local timezone.
 
-AI coding assistance: **OpenAI Codex in ChatGPT**. Frontend: **JavaScript + Vite**. Shared database, identity, and change notifications: **Supabase PostgreSQL, Auth, Realtime**. Barcodes: **JsBarcode**. Testing: **Node test runner, PGlite, Happy DOM**. Code collaboration and interface hosting: **GitHub and GitHub Pages**. Your team remains responsible for verifying results and understanding the ERP concepts.
+AI coding assistance: **OpenAI Codex in ChatGPT**. Frontend: **JavaScript + Vite**. Shared database, identity, and change notifications: **Supabase PostgreSQL, Auth, Realtime**. Barcodes: **JsBarcode** labels and **ZXing** camera decoding. Testing: **Node test runner, PGlite, Happy DOM**. Code collaboration and interface hosting: **GitHub and GitHub Pages**. Your team remains responsible for verifying results and understanding the ERP concepts.
 
 ## Purchasing, suppliers and MRP update (006/007)
 

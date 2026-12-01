@@ -4,6 +4,29 @@ import { Window } from 'happy-dom';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import JsBarcode from 'jsbarcode';
+
+// Feed generated Code 128 pixels through the compiled camera decoder. This
+// exercises video/canvas integration without claiming physical-camera testing.
+function simulatedCamera(w) {
+  w.console.warn=(...args)=>console.warn(...args);
+  const label={};JsBarcode(label,'CS00001',{format:'CODE128',displayValue:false});
+  const bars=label.encodings.map(x=>x.data).join(''),scale=3,margin=40,width=bars.length*scale+2*margin,height=120;
+  const image=new Uint8ClampedArray(width*height*4).fill(255);
+  for(let x=0;x<bars.length;x++)if(bars[x]==='1')for(let y=10;y<height-10;y++)for(let i=0;i<scale;i++)image.fill(0,(y*width+margin+x*scale+i)*4,(y*width+margin+x*scale+i)*4+3);
+  const camera={showLabel:false,denied:false,stops:0,frames:0};
+  w.HTMLCanvasElement.prototype.getContext=function(){return {font:'',measureText:text=>({width:text.length*8}),drawImage(){},getImageData(){camera.frames++;return {width,height,data:camera.showLabel?image:new Uint8ClampedArray(width*height*4).fill(255)};}};};
+  Object.defineProperty(w.HTMLVideoElement.prototype,'videoWidth',{get:()=>width});
+  Object.defineProperty(w.HTMLVideoElement.prototype,'videoHeight',{get:()=>height});
+  w.HTMLVideoElement.prototype.play=async()=>{};
+  w.HTMLVideoElement.prototype.pause=()=>{};
+  const track={stop(){camera.stops++;},getSettings:()=>({deviceId:'back'}),getCapabilities:()=>({}),addEventListener(){}};
+  Object.defineProperty(w.navigator,'mediaDevices',{value:{
+    getUserMedia:async()=>{if(camera.denied)throw Object.assign(new Error('Denied'),{name:'NotAllowedError'});return {getTracks:()=>[track],getVideoTracks:()=>[track]};},
+    enumerateDevices:async()=>[{kind:'videoinput',deviceId:'back',label:'Back camera'}],
+  }});
+  return camera;
+}
 
 async function openApp() {
   // Only evaluate the application bundle built from this checkout, never third-party input.
@@ -124,14 +147,41 @@ test('POS, inventory, purchasing and sales orders interact correctly, including 
     await waitFor(()=>w.document.querySelector('.metrics'));
     assert.match(w.document.querySelector('h1').textContent,/Business overview/);
     click(w,'nav:checkout');
+    const camera=simulatedCamera(w);click(w,'scan:checkout');
+    await waitFor(()=>camera.frames>0);
+    assert.equal(w.document.querySelector('#barcode-scanner').open,true);
+    assert.match(w.document.querySelector('#barcode-scanner .scanner-status').textContent,/Point the camera/);
+    camera.showLabel=true;
+    await waitFor(()=>!w.document.querySelector('#barcode-scanner').open);
+    assert.match(w.document.querySelector('.cart-lines').textContent,/Blue ballpoint pen/);
+    assert.equal(w.document.querySelector('.sale-panel .badge').textContent,'1 units');
+    assert.ok(camera.stops>0);assert.equal(checkoutCalls,0);assert.equal(rows.stock[0].quantity,10);
+    for(let i=0;i<9;i++)click(w,`qty:${p}:1`);
+    camera.denied=true;click(w,'scan:checkout');
+    await waitFor(()=>w.document.querySelector('#barcode-scanner .scanner-status').textContent.includes('Camera access was blocked'));
+    w.document.querySelector('#scanner-code').value='CS00001';submit(w,'#scanner-code-form');
+    assert.match(w.document.querySelector('#barcode-scanner .scanner-status').textContent,/Not enough stock/);
+    assert.equal(w.document.querySelector('.sale-panel .badge').textContent,'10 units');
+    w.document.querySelector('[data-scanner="close"]').click();
+    for(let i=0;i<10;i++)click(w,`qty:${p}:-1`);
     const scan=w.document.querySelector('#pos-search');scan.value='CS00001';scan.dispatchEvent(new w.Event('input',{bubbles:true}));
     w.document.querySelector('#pos-search').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     assert.match(w.document.querySelector('.cart-lines').textContent,/Blue ballpoint pen/);
-    submit(w,'#sale-form');await waitFor(()=>w.document.querySelector('.receipt')&&w.document.querySelector('#sale-form fieldset:not([disabled])'));
+    submit(w,'#sale-form');
+    assert.equal(w.document.querySelector('[data-act="scan:checkout"]').disabled,true);
+    await waitFor(()=>w.document.querySelector('.receipt')&&w.document.querySelector('#sale-form fieldset:not([disabled])'));
     assert.equal(checkoutCalls,1);assert.equal(rows.stock[0].quantity,9);
     assert.match(w.document.querySelector('.receipt').textContent,/\$1\.07/);
     click(w,'print-receipt');assert.equal(printed,1);click(w,'close');
-    click(w,'nav:inventory');click(w,`adjust:${p}`);
+    click(w,'nav:inventory');camera.denied=true;click(w,'scan:inventory');
+    await waitFor(()=>w.document.querySelector('#barcode-scanner .scanner-status').textContent.includes('Camera access was blocked'));
+    w.document.querySelector('#scanner-code').value='UNKNOWN';submit(w,'#scanner-code-form');
+    assert.match(w.document.querySelector('#barcode-scanner .scanner-status').textContent,/Barcode or SKU not found/);
+    w.document.querySelector('#scanner-code').value='CS00001';submit(w,'#scanner-code-form');
+    assert.equal(w.document.querySelector('#barcode-scanner').open,false);
+    assert.equal(w.document.querySelector('#inventory-search').value,'CS00001');
+    assert.equal(rows.stock[0].quantity,9);assert.equal(w.document.querySelector('#modal').open,false);
+    click(w,`adjust:${p}`);
     w.document.querySelector('[name="quantity"]').value='-1';
     w.document.querySelector('[name="note"]').value='Broken pen';submit(w,'#inventory-form');
     await waitFor(()=>!w.document.querySelector('#modal').open&&w.document.querySelector('.stock-number')?.textContent==='8');assert.equal(rows.stock[0].quantity,8);
